@@ -203,9 +203,25 @@ async function comoLlegar() {
     $('#btnSeguir').onclick = () => seguir(ultimaRuta);
   } catch (e) { res.innerHTML = `<div class="tarjeta">No se pudo calcular la ruta en este momento. Revisa los puntos o inténtalo de nuevo en un rato.</div>`; }
 }
+const conTiempo = (u, ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return fetch(u, { signal: c.signal }).finally(() => clearTimeout(t)); };
+/* Primero Valhalla (FOSSGIS); si no responde, el servidor OSRM de FOSSGIS. */
 async function rutaValhalla(costing, a = S.origen, b = S.destino) {
+  try { return await rutaValhalla1(costing, a, b); } catch (e) { return await rutaOsrm(costing, a, b); }
+}
+const GIRO = { left: 'a la izquierda', right: 'a la derecha', 'slight left': 'levemente a la izquierda', 'slight right': 'levemente a la derecha', 'sharp left': 'cerrado a la izquierda', 'sharp right': 'cerrado a la derecha', straight: 'derecho', uturn: 'en U' };
+async function rutaOsrm(costing, a, b) {
+  const perfil = costing === 'bicycle' ? 'routed-bike/route/v1/bike' : costing === 'pedestrian' ? 'routed-foot/route/v1/foot' : 'routed-car/route/v1/driving';
+  const r = await conTiempo(`https://routing.openstreetmap.de/${perfil}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=polyline6&steps=true`, 25000);
+  const j = await r.json(); if (j.code !== 'Ok') throw new Error(j.code);
+  const ro = j.routes[0], coords = decode(ro.geometry, 6), vel = costing === 'pedestrian' ? 1.3 : costing === 'bicycle' ? 4.2 : null;
+  const pasos = ro.legs[0].steps.map(s => { const m = s.maneuver, calle = s.name ? ` por ${s.name}` : '', g = GIRO[m.modifier] || '';
+    const t = m.type === 'depart' ? `Sal${calle}.` : m.type === 'arrive' ? 'Llegaste a tu destino.' : m.type === 'roundabout' || m.type === 'rotary' ? `En la rotonda, toma la salida ${m.exit || ''}${calle}.` : m.type === 'continue' || m.type === 'new name' ? `Sigue ${g || 'derecho'}${calle}.` : m.type === 'merge' ? `Incorpórate${calle}.` : m.type === 'fork' ? `En la bifurcación, ve ${g}${calle}.` : `Gira ${g}${calle}.`;
+    return { t, m: s.distance, p: [m.location[1], m.location[0]] }; });
+  return { coords, t: vel ? ro.distance / vel : ro.duration, m: ro.distance, pasos };
+}
+async function rutaValhalla1(costing, a, b) {
   const q = { locations: [{ lat: a.lat, lon: a.lng }, { lat: b.lat, lon: b.lng }], costing, units: 'kilometers', language: 'es-ES', directions_options: { language: 'es-ES' } };
-  const r = await fetch('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
+  const r = await conTiempo('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)), 12000);
   const j = await r.json(); if (!j.trip) throw new Error(j.error || 'sin ruta');
   const leg = j.trip.legs[0], coords = decode(leg.shape, 6);
   return { coords, t: j.trip.summary.time, m: j.trip.summary.length * 1000, pasos: leg.maneuvers.map(m => ({ t: m.instruction, m: m.length * 1000, p: coords[m.begin_shape_index] })) };
@@ -533,10 +549,10 @@ function pagAyuda() {
     <p class="tenue">Los teléfonos fijos pueden cambiar: si no contestan, llama al 110 o al 160.</p>`;
 }
 function pagInfo() {
-  const F = [['OpenStreetMap', 'Mapas, calles, lugares y recorridos de transporte (licencia ODbL)', 'https://www.openstreetmap.org/copyright'], ['Gobierno Autónomo Municipal de Santa Cruz de la Sierra (Guía Urbana)', 'Recorridos de micros y mapa municipal', 'https://guiaurbana.gmsantacruz.gob.bo/guiaurbana/'], ['Mi Teleférico · datos abiertos (datosbolivia/gtfs)', 'Líneas, estaciones y horarios de Mi Teleférico (licencia CC BY 4.0)', 'https://github.com/datosbolivia/gtfs'], ['Mi Teleférico', 'Tarifas y horarios oficiales', 'https://www.miteleferico.bo'], ['Instituto Nacional de Estadística (INE)', 'Municipios, naciones y pueblos indígenas', 'https://www.ine.gob.bo'], ['Wikimedia Commons', 'Imágenes de la Historia Cultural: cada una muestra su autor y su licencia', 'https://commons.wikimedia.org'], ['OpenFreeMap', 'Mapa base de la web', 'https://openfreemap.org'], ['Photon (komoot)', 'Búsqueda de direcciones', 'https://photon.komoot.io'], ['Valhalla · FOSSGIS', 'Cálculo de rutas en auto, moto y a pie', 'https://valhalla1.openstreetmap.de']];
+  const F = [['OpenStreetMap', 'Mapas, calles, lugares y recorridos de transporte (licencia ODbL)', 'https://www.openstreetmap.org/copyright'], ['Gobierno Autónomo Municipal de Santa Cruz de la Sierra (Guía Urbana)', 'Recorridos de micros y mapa municipal', 'https://guiaurbana.gmsantacruz.gob.bo/guiaurbana/'], ['Mi Teleférico · datos abiertos (datosbolivia/gtfs)', 'Líneas, estaciones y horarios de Mi Teleférico (licencia CC BY 4.0)', 'https://github.com/datosbolivia/gtfs'], ['Mi Teleférico', 'Tarifas y horarios oficiales', 'https://www.miteleferico.bo'], ['Instituto Nacional de Estadística (INE)', 'Municipios, naciones y pueblos indígenas', 'https://www.ine.gob.bo'], ['Wikimedia Commons', 'Imágenes de la Historia Cultural: cada una muestra su autor y su licencia', 'https://commons.wikimedia.org'], ['OpenFreeMap', 'Mapa base de la web', 'https://openfreemap.org'], ['Photon (komoot)', 'Búsqueda de direcciones', 'https://photon.komoot.io'], ['Valhalla · FOSSGIS', 'Cálculo de rutas en auto, taxi, moto, bicicleta y a pie', 'https://valhalla1.openstreetmap.de'], ['OSRM · FOSSGIS', 'Cálculo de rutas de respaldo', 'https://routing.openstreetmap.de']];
   $('#infoHoja').innerHTML = `<h1>Información</h1><p class="sub">Viva Bolivia: Rutas GPS · versión web</p>
     <div class="bloque" style="border-left:6px solid var(--rojo)"><b>Aviso importante: sitio independiente · No es del gobierno.</b><br>Viva Bolivia: Rutas GPS es una aplicación independiente y gratuita. No representa ni está afiliada a ningún gobierno ni entidad pública (Alcaldía, Gobernación, Policía u otras), y no ofrece trámites ni servicios del Estado. La información pública que muestra es solo de referencia y se toma de las fuentes indicadas; consulta siempre la fuente original.</div>
-    <div class="bloque"><h2 style="margin-top:0">¿Qué puedes hacer aquí?</h2><ul><li>Buscar ciudades, pueblos, terminales y lugares de toda Bolivia.</li><li>Ver cómo llegar en micro, auto, moto o a pie.</li><li>Ver las líneas de micros, minibuses, trufis y teleférico de Santa Cruz, La Paz y El Alto, Cochabamba, Oruro, Sucre, Tarija y Potosí.</li><li>Conocer los pasajes de referencia y las terminales del país.</li><li>Recorrer la Historia Cultural de los 9 departamentos.</li></ul>
+    <div class="bloque"><h2 style="margin-top:0">¿Qué puedes hacer aquí?</h2><ul><li>Buscar ciudades, pueblos, terminales y lugares de toda Bolivia.</li><li>Ver cómo llegar en transporte público (micro, minibús, trufi, bus, teleférico y tren), taxi, auto, moto, mototaxi, bicicleta, a pie o entre ciudades, y seguir la ruta paso a paso.</li><li>Ver las líneas de micros, minibuses, trufis y teleférico y tren de Santa Cruz, La Paz y El Alto, Cochabamba, Oruro, Sucre, Tarija y Potosí.</li><li>Conocer los pasajes de referencia y las terminales del país.</li><li>Recorrer la Historia Cultural de los 9 departamentos.</li></ul>
     <p>En el celular, la app tiene todavía más: navegación paso a paso, mapas sin internet, el clima y 7 idiomas. <a href="https://play.google.com/store/apps/details?id=bo.santacruz.rutas" target="_blank" rel="noopener">Descárgala gratis en Google Play</a>.</p></div>
     <div class="bloque"><h2 style="margin-top:0">Fuentes</h2><ul class="fuentes">${F.map(f => `<li><b>${esc(f[0])}</b> — ${esc(f[1])}. <a href="${f[2]}" target="_blank" rel="noopener">${esc(f[2].replace('https://', ''))}</a></li>`).join('')}</ul></div>
     <div class="bloque"><p style="margin:0">Hecho con cariño por <b>Luis &amp; María Amaya</b>, misioneros a tiempo integral sirviendo en Bolivia y las naciones.</p></div>`;
