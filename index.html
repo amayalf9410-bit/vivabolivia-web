@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Lora:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
 <link href="vendor/maplibre-gl.css" rel="stylesheet">
-<link href="css/estilo.css?v=6" rel="stylesheet">
+<link href="css/estilo.css?v=9" rel="stylesheet">
 </head>
 <body>
 <div class="franja"><i></i><i></i><i></i></div>
@@ -36,9 +36,10 @@
 <main>
   <!-- MAPA (siempre vivo; las otras secciones se muestran encima) -->
   <section id="s-mapa" class="seccion activa">
-    <aside class="panel">
-      <div class="ubic">
-        <div class="ubicCab"><b>¿Dónde estás o dónde buscas?</b><button class="mini ancho" id="uGps" title="Detectar mi ubicación con el GPS">📍 Mi ubicación</button></div>
+    <aside class="panel" id="panel">
+      <button class="asa" id="asa" aria-label="Agrandar o achicar el panel"><i></i><span id="asaTxt">Desliza o toca para ver más</span></button>
+      <div class="ubic cerrado" id="ubic">
+        <div class="ubicCab"><b>¿Dónde estás o dónde buscas?</b><button class="ubicToggle" id="uToggle">Cambiar</button><button class="mini ancho" id="uGps" title="Detectar mi ubicación con el GPS">📍 Mi ubicación</button></div>
         <div id="uResumen" class="uResumen"></div>
         <select id="uDep" aria-label="Departamento"></select>
         <select id="uMuni" aria-label="Municipio" disabled><option>Municipio</option></select>
@@ -85,10 +86,26 @@
   <section id="s-info" class="seccion pagina"><div class="hoja" id="infoHoja"></div></section>
 </main>
 
+<nav id="tabs">
+  <a href="#/mapa" data-s="mapa"><span>🗺️</span>Mapa</a>
+  <a href="#/lineas" data-s="lineas"><span>🚌</span>Líneas</a>
+  <a href="#/departamentos" data-s="departamentos"><span>🏞️</span>Bolivia</a>
+  <a href="#/historia" data-s="historia"><span>🏛️</span>Historia</a>
+  <button id="btnMas"><span>☰</span>Más</button>
+</nav>
+<div id="masHoja"><div>
+  <b>Más opciones</b>
+  <a href="#/terminales">🎫 Transporte y pasajes</a>
+  <a href="#/lugares">📍 Lugares</a>
+  <a href="#/jerga">💬 Jerga</a>
+  <a href="#/ayuda">🆘 Ayuda y emergencias</a>
+  <a href="#/info">ℹ️ Información</a>
+  <a href="https://play.google.com/store/apps/details?id=bo.santacruz.rutas" target="_blank" rel="noopener">📲 Descargar la app</a>
+</div></div>
 <div id="visor" class="visor" hidden><button class="cerrar" aria-label="Cerrar">✕</button><figure><img alt=""><figcaption></figcaption></figure></div>
 <div id="aviso" class="aviso" hidden></div>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="js/app.js?v=6"></script>
+<script src="js/app.js?v=9"></script>
 </body>
 </html>
