@@ -78,8 +78,12 @@ async function cargarCiudad(id) {
 }
 const pts = l => l.pts || (l.pts = decode(l.trazo));
 function ciudadInfo(id) { return S.bo.ciudades.find(c => c.id === id); }
+const DEPTO = { santacruz: 'Santa Cruz', cochabamba: 'Cochabamba', lapaz: 'La Paz', oruro: 'Oruro', sucre: 'Chuquisaca', potosi: 'Potosí', tarija: 'Tarija', trinidad: 'Beni', cobija: 'Pando' };
+const ETIQ = { santacruz: 'Santa Cruz · Santa Cruz de la Sierra', lapaz: 'La Paz · La Paz y El Alto', sucre: 'Chuquisaca · Sucre', trinidad: 'Beni · Trinidad', cobija: 'Pando · Cobija' };
+const etiqueta = c => ETIQ[c.id] || c.nombre;
+const opcionesCiudad = () => S.bo.ciudades.map(c => `<option value="${c.id}">${esc(etiqueta(c))}</option>`).join('');
 function selectorCiudad(sel, valor, onCambio) {
-  sel.innerHTML = S.bo.ciudades.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('');
+  sel.innerHTML = opcionesCiudad();
   sel.value = valor; sel.onchange = () => onCambio(sel.value);
 }
 async function ponerCiudad(id, volar = true) {
@@ -564,7 +568,7 @@ function pagInfo() {
     const [bo, pt] = await Promise.all([getJSON('data/bolivia.json'), fetch('data/pueblos.tsv').then(r => r.text())]);
     S.bo = bo; S.pueblos = pt.split('\n').filter(Boolean).map(l => { const c = l.split('\t'); return [c[0], +c[1], +c[2], c[3], c[4]]; });
     const guardada = localStorage.getItem('vb_ciudad'); const ini = bo.ciudades.some(c => c.id === guardada) ? guardada : 'santacruz';
-    $('#ciudad').innerHTML = bo.ciudades.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('');
+    $('#ciudad').innerHTML = opcionesCiudad();
     $('#ciudad').onchange = () => ponerCiudad($('#ciudad').value);
     await ponerCiudad(ini, !location.hash || location.hash.startsWith('#/mapa'));
     ruta(); cargarTodas();
