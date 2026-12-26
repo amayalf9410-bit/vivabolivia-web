@@ -23,7 +23,8 @@ const CAT = { TURISMO: '🏛️', EDUCACION: '🎓', SALUD: '🏥', HOSPITAL: '�
 const S = { bo: null, ciudad: null, ciudades: {}, pueblos: [], indice: [], origen: null, destino: null, modo: 'publico', mkO: null, mkD: null, historia: null, museoSC: null, jerga: null, mapaListo: false, colaMapa: [] };
 
 /* ------------------------------------------------------------------ mapa */
-const map = new maplibregl.Map({ container: 'mapa', style: 'https://tiles.openfreemap.org/styles/liberty', center: [-64.6, -16.6], zoom: 5.2, attributionControl: false });
+const LOCALE = { 'NavigationControl.ZoomIn': 'Acercar', 'NavigationControl.ZoomOut': 'Alejar', 'NavigationControl.ResetBearing': 'Orientar al norte', 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Popup.Close': 'Cerrar', 'Map.Title': 'Mapa', 'ScaleControl.Meters': 'm', 'ScaleControl.Kilometers': 'km', 'CooperativeGesturesHandler.WindowsHelpText': 'Usa Ctrl + la rueda del ratón para acercar o alejar el mapa', 'CooperativeGesturesHandler.MacHelpText': 'Usa ⌘ + la rueda para acercar o alejar el mapa', 'CooperativeGesturesHandler.MobileHelpText': 'Usa dos dedos para mover el mapa' };
+const map = new maplibregl.Map({ locale: LOCALE, container: 'mapa', style: 'https://tiles.openfreemap.org/styles/liberty', center: [-64.6, -16.6], zoom: 5.2, attributionControl: false });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
 map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> · <a href="https://openfreemap.org" target="_blank">OpenFreeMap</a>' }));
@@ -50,7 +51,7 @@ function verEnMapa(ll, nombre, detalle = '') { irA('mapa'); setTimeout(() => { m
 document.addEventListener('click', e => { if (e.target.matches('.irAqui')) { e.preventDefault(); const p = mkLugar.getLngLat(); const t = mkLugar.getPopup().getElement().querySelector('b')?.textContent || 'Destino'; ponerDestino({ nombre: t, lat: p.lat, lng: p.lng }); mkLugar.remove(); mkLugar = null; } });
 
 /* ------------------------------------------------------------------ navegación */
-const SECC = ['mapa', 'lineas', 'terminales', 'lugares', 'historia', 'jerga', 'ayuda', 'info'];
+const SECC = ['mapa', 'departamentos', 'lineas', 'terminales', 'lugares', 'historia', 'jerga', 'ayuda', 'info'];
 function irA(s, extra) { location.hash = '#/' + s + (extra ? '/' + extra : ''); }
 async function ruta() {
   const [, s = 'mapa', x] = location.hash.split('/'); const sec = SECC.includes(s) ? s : 'mapa';
@@ -59,6 +60,7 @@ async function ruta() {
   $$('#menu a').forEach(a => a.classList.toggle('on', a.dataset.s === sec));
   if (sec === 'mapa') setTimeout(() => map.resize(), 30);
   try {
+    if (sec === 'departamentos') await pagDeptos(x);
     if (sec === 'lineas') await pagLineas();
     if (sec === 'terminales') await pagTerminales();
     if (sec === 'lugares') await pagLugares();
@@ -97,6 +99,7 @@ const tipoNombre = t => TIPOS[t]?.[0] || t;
 function armarIndice() {
   const it = [], vistas = new Set();
   for (const p of S.pueblos) it.push({ n: p[0], d: p[4] ? `Pueblo · ${p[4]}` : 'Pueblo', lat: p[1], lng: p[2], ico: p[3] === 'C' ? '🏙️' : '🏘️', peso: p[3] === 'C' ? 3 : 1 });
+  for (const m of S.dep?.munis || []) it.push({ n: m[1], d: `Municipio · ${DEPS.find(d => d.id === m[2])?.n || ''}`, lat: m[3], lng: m[4], ico: '🏢', peso: 3, extra: 'municipio' });
   for (const t of S.bo.terminales) it.push({ n: t[0], d: `${TERM[t[1]]?.[0] || t[1]} · ${t[4] || ''}`, lat: t[2], lng: t[3], ico: TERM[t[1]]?.[1] || '🚌', peso: 3, extra: TERM[t[1]]?.[0] });
   for (const [id, pr] of Object.entries(S.ciudades)) {
     const d = pr.listo; if (!d) continue;
@@ -116,13 +119,14 @@ let campoActivo = null, selIdx = -1, ultimas = [];
 function buscarLocal(q) {
   const w = norm(q).split(' ').filter(Boolean); if (!w.length) return [];
   const r = []; for (const x of S.indice) { if (w.every(p => x.k.includes(p))) { const ini = x.k.startsWith(w[0]) ? 2 : 0; r.push([x, ini + x.peso]); if (r.length > 400) break; } }
+  const cb = centroBusqueda(); r.forEach(x => { if (x[0].lat != null && dist(cb, [x[0].lat, x[0].lng]) < 60000) x[1] += 1.5; });
   return r.sort((a, b) => b[1] - a[1] || a[0].n.length - b[0].n.length).slice(0, 8).map(a => a[0]);
 }
 let tPhoton = null, ctrlPhoton = null;
 async function buscarPhoton(q) {
   if (ctrlPhoton) ctrlPhoton.abort(); ctrlPhoton = new AbortController();
-  const c = ciudadInfo(S.ciudad);
-  const u = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=default&bbox=-69.7,-22.95,-57.4,-9.6&lat=${c.lat}&lon=${c.lng}`;
+  const c = centroBusqueda();
+  const u = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=default&bbox=-69.7,-22.95,-57.4,-9.6&lat=${c[0]}&lon=${c[1]}`;
   const r = await fetch(u, { signal: ctrlPhoton.signal }); const j = await r.json();
   return j.features.filter(f => f.properties.countrycode === 'BO').map(f => { const p = f.properties; return { n: p.name || [p.street, p.housenumber].filter(Boolean).join(' '), d: [p.street && p.name ? p.street : '', p.district, p.city || p.county, p.state].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], ico: '📌' }; }).filter(x => x.n);
 }
@@ -483,6 +487,170 @@ async function pagLugares() {
   $('#pFiltro').oninput = pintar; $('#pCat').onchange = pintar; pintar();
 }
 
+/* ------------------------------------------------------------------ departamentos */
+const DEPS = [ // id de la base → ciudad principal, sala de Historia Cultural y color
+  { id: 1, n: 'La Paz', ciudad: 'lapaz', hist: 'lapaz', cap: 'La Paz (sede de gobierno)', col: '#C8102E', ico: '🏔️' },
+  { id: 2, n: 'Oruro', ciudad: 'oruro', hist: 'oruro', cap: 'Oruro', col: '#6D4C41', ico: '🎭' },
+  { id: 3, n: 'Potosí', ciudad: 'potosi', hist: 'potosi', cap: 'Potosí', col: '#8D6E63', ico: '⛰️' },
+  { id: 4, n: 'Cochabamba', ciudad: 'cochabamba', hist: 'cochabamba', cap: 'Cochabamba', col: '#00897B', ico: '🌽' },
+  { id: 5, n: 'Chuquisaca', ciudad: 'sucre', hist: 'chuquisaca', cap: 'Sucre (capital constitucional)', col: '#8E2434', ico: '🏛️' },
+  { id: 6, n: 'Tarija', ciudad: 'tarija', hist: 'tarija', cap: 'Tarija', col: '#7B1FA2', ico: '🍇' },
+  { id: 7, n: 'Santa Cruz', ciudad: 'santacruz', hist: 'santacruz', cap: 'Santa Cruz de la Sierra', col: '#00843D', ico: '🌴' },
+  { id: 8, n: 'Beni', ciudad: 'trinidad', hist: 'beni', cap: 'Trinidad', col: '#2E7D32', ico: '🐆' },
+  { id: 9, n: 'Pando', ciudad: 'cobija', hist: 'pando', cap: 'Cobija', col: '#1565C0', ico: '🌳' },
+];
+const CLASE = { C: ['Ciudad', '🏙️'], P: ['Pueblo', '🏘️'], A: ['Comunidad', '🏡'] };
+async function datosDeptos() {
+  if (!S.dep) S.dep = await getJSON('data/deptos.json');
+  if (!S.historia) [S.historia, S.museoSC] = await Promise.all([getJSON('data/historia.json'), getJSON('data/museo_santacruz.json')]);
+  return S.dep;
+}
+const comunidadesDe = id => (S.com ||= {})[id] ||= getJSON(`data/comunidades_${id}.json`);
+const termDe = n => S.bo.terminales.filter(t => (t[4] || '').split(',').pop().trim() === n);
+const numero = v => Number(v).toLocaleString('es');
+let miniMapa = null;
+async function pagDeptos(id) {
+  const B = await datosDeptos(), h = $('#deptosHoja'); if (!S.todasListas) cargarTodas();
+  const munisDe = d => B.munis.filter(m => m[2] === d);
+  if (!id) {
+    const com = await Promise.all(DEPS.map(d => comunidadesDe(d.id)));
+    const filas = DEPS.map((d, i) => { const M = munisDe(d.id), ids = new Set(M.map(m => m[0])); return { d, mun: M.length, com: com[i].length, etn: B.etnias.filter(e => e.munis.some(m => ids.has(m))).length, lug: M.reduce((s, m) => s + m[5], 0), ter: termDe(d.n).length, pla: B.saberes.filter(s => s.d === d.id && s.k === 'plato').length, fie: B.saberes.filter(s => s.d === d.id && s.k === 'fiesta').length }; });
+    const tot = k => filas.reduce((s, f) => s + f[k], 0);
+    h.innerHTML = `<h1>Departamentos de Bolivia</h1><p class="sub">Los 9 departamentos con sus municipios, ciudades, pueblos y comunidades, naciones y pueblos indígenas, comidas típicas, fiestas, terminales y transporte.</p>
+      <div class="cifras">${[['🏛️', 9, 'departamentos'], ['🏢', tot('mun'), 'municipios'], ['🏡', tot('com'), 'ciudades, pueblos y comunidades'], ['🪶', B.etnias.length, 'naciones y pueblos indígenas'], ['📍', tot('lug'), 'lugares registrados'], ['🚌', S.bo.terminales.length, 'terminales, aeropuertos y estaciones']].map(c => `<div class="cifra"><span>${c[0]}</span><b>${numero(c[1])}</b><small>${c[2]}</small></div>`).join('')}</div>
+      <div class="deptosGrid">${filas.map(f => `<a class="deptoCard" href="#/departamentos/${f.d.id}" style="--c:${f.d.col}"><div class="dcIco">${f.d.ico}</div><div><b>${esc(f.d.n)}</b><small>Capital: ${esc(f.d.cap)}</small><div class="dcDatos">${f.mun} municipios · ${numero(f.com)} comunidades · ${f.etn} pueblos indígenas</div></div></a>`).join('')}</div>
+      <h2>Comparación entre departamentos</h2>
+      <table class="tabla"><thead><tr><th>Departamento</th><th>Municipios</th><th>Ciudades, pueblos y comunidades</th><th>Naciones y pueblos indígenas</th><th>Lugares registrados</th><th>Terminales y aeropuertos</th><th>Comidas y fiestas</th></tr></thead>
+      <tbody>${filas.map(f => `<tr><td><a href="#/departamentos/${f.d.id}"><b>${esc(f.d.n)}</b></a></td><td>${f.mun}</td><td>${numero(f.com)}</td><td>${f.etn}</td><td>${numero(f.lug)}</td><td>${f.ter}</td><td>${f.pla} comidas · ${f.fie} fiestas</td></tr>`).join('')}
+      <tr><td><b>Bolivia</b></td><td><b>${tot('mun')}</b></td><td><b>${numero(tot('com'))}</b></td><td><b>${B.etnias.length}</b></td><td><b>${numero(tot('lug'))}</b></td><td><b>${S.bo.terminales.length}</b></td><td><b>${tot('pla')} comidas · ${tot('fie')} fiestas</b></td></tr></tbody></table>
+      <h2>Naciones y pueblos indígenas de Bolivia</h2><p class="sub">La Constitución reconoce 36 idiomas oficiales además del castellano. Aquí están los ${B.etnias.length} pueblos que registra la base de la app y los departamentos donde viven.</p>
+      <div class="barraFiltro"><input class="filtro" id="eFiltro" type="search" placeholder="Busca un pueblo o un idioma…"></div><div class="etnias" id="eLista"></div>
+      <p class="tenue">${esc(B.fuente)}. Los datos son de referencia.</p>`;
+    const depDe = e => [...new Set(e.munis.map(m => B.munis.find(x => x[0] === m)?.[2]).filter(Boolean))].map(i => DEPS.find(d => d.id === i)?.n).filter(Boolean);
+    const pintarE = () => { const q = norm($('#eFiltro').value); $('#eLista').innerHTML = B.etnias.filter(e => !q || norm(e.n + ' ' + e.l + ' ' + e.x).includes(q)).map(e => `<div class="etnia"><b>🪶 ${esc(e.n)}</b><small>Idioma: ${esc(e.l)}</small><p>${esc(e.x)}</p><div class="tenue">📍 ${esc(depDe(e).join(', ') || '—')}</div></div>`).join('') || '<p>No hay resultados.</p>'; };
+    $('#eFiltro').oninput = pintarE; pintarE(); return;
+  }
+  const d = DEPS.find(x => x.id === +id); if (!d) return irA('departamentos');
+  const M = munisDe(d.id).sort((a, b) => b[5] - a[5]), ids = new Set(M.map(m => m[0])), nomMuni = Object.fromEntries(B.munis.map(m => [m[0], m[1]]));
+  const C = await comunidadesDe(d.id), E = B.etnias.filter(e => e.munis.some(m => ids.has(m)));
+  const sab = B.saberes.filter(s => s.d === d.id), T = termDe(d.n);
+  const hd = S.historia.deptos.find(x => x.id === d.hist), ciudad = await cargarCiudad(d.ciudad).catch(() => null), ci = ciudadInfo(d.ciudad);
+  const comPorMuni = {}; C.forEach(c => comPorMuni[c[4]] = (comPorMuni[c[4]] || 0) + 1);
+  const etnPorMuni = {}; E.forEach(e => e.munis.forEach(m => (etnPorMuni[m] ||= []).push(e.n)));
+  const lin = ciudad?.lineas || [], tiposL = [...new Set(lin.map(l => l.tipo))];
+  h.innerHTML = `<a class="volverV" href="#/departamentos">← Los 9 departamentos</a>
+    <div class="cabDepto" style="--c:${d.col}"><div class="cdIco">${d.ico}</div><div><h1>${esc(d.n)}</h1><p>Capital: <b>${esc(d.cap)}</b>${hd ? ` · Creado el ${esc(hd.creado)} · <i>${esc(hd.lema)}</i>` : ''}</p></div></div>
+    <nav class="indice">${[['resumen', 'Resumen'], ['mapaDep', 'Mapa'], ['municipios', 'Municipios'], ['pueblos', 'Pueblos indígenas'], ['sabores', 'Comidas y fiestas'], ['comunidades', 'Ciudades y comunidades'], ['transporte', 'Transporte'], ['historia', 'Historia']].map(x => `<a href="#" data-a="${x[0]}">${x[1]}</a>`).join('')}</nav>
+    <section id="a-resumen"><div class="cifras">${[['🏢', M.length, 'municipios'], ['🏡', C.length, 'ciudades, pueblos y comunidades'], ['🪶', E.length, 'naciones y pueblos indígenas'], ['📍', M.reduce((s, m) => s + m[5], 0), 'lugares registrados'], ['🚌', T.length, 'terminales, aeropuertos y estaciones'], ['🛣️', lin.length, 'recorridos de transporte urbano']].map(c => `<div class="cifra" style="--c:${d.col}"><span>${c[0]}</span><b>${numero(c[1])}</b><small>${c[2]}</small></div>`).join('')}</div></section>
+    <section id="a-mapaDep"><h2>Mapa del departamento</h2><p class="tenue">Cada círculo es un municipio; el tamaño indica cuántos lugares tiene registrados. Haz clic para ver sus datos.</p><div id="miniMapa" class="miniMapa"></div></section>
+    <section id="a-municipios"><h2>Municipios <span class="cuenta">${M.length}</span></h2><div class="barraFiltro"><input class="filtro" id="mFiltro" type="search" placeholder="Busca un municipio…"></div>
+      <table class="tabla"><thead><tr><th>Municipio</th><th>Ciudades, pueblos y comunidades</th><th>Pueblos indígenas</th><th>Lugares</th><th></th></tr></thead><tbody id="mLista"></tbody></table></section>
+    <section id="a-pueblos"><h2>Naciones y pueblos indígenas <span class="cuenta">${E.length}</span></h2>
+      <div class="etnias">${E.map(e => `<div class="etnia" style="border-top-color:${d.col}"><b>🪶 ${esc(e.n)}</b><small>Idioma: ${esc(e.l)}</small><p>${esc(e.x)}</p><div class="tenue">📍 ${esc(e.munis.filter(m => ids.has(m)).map(m => nomMuni[m]).join(', '))}</div></div>`).join('') || '<p>Sin datos.</p>'}</div></section>
+    <section id="a-sabores"><h2>Comidas típicas y fiestas</h2><div class="dosCol">
+      <div><h3>🍲 Comidas típicas</h3>${sab.filter(s => s.k === 'plato').map(s => `<div class="saber"><b>${esc(s.n)}</b><p>${esc(s.x)}</p></div>`).join('') || '<p class="tenue">Sin datos.</p>'}</div>
+      <div><h3>🎉 Fiestas</h3>${sab.filter(s => s.k === 'fiesta').map(s => `<div class="saber"><b>${esc(s.n)}</b>${s.f ? `<small>📅 ${esc(s.f)}${s.m ? ' · ' + esc(nomMuni[s.m] || '') : ''}</small>` : ''}<p>${esc(s.x)}</p></div>`).join('') || '<p class="tenue">Sin datos.</p>'}</div></div></section>
+    <section id="a-comunidades"><h2>Ciudades, pueblos y comunidades <span class="cuenta">${numero(C.length)}</span></h2>
+      <div class="barraFiltro"><input class="filtro" id="cFiltro" type="search" placeholder="Busca una comunidad o pueblo…"><select id="cMuni"><option value="">Todos los municipios</option>${[...M].sort((a, b) => a[1].localeCompare(b[1])).map(m => `<option value="${m[0]}">${esc(m[1])}</option>`).join('')}</select><select id="cClase"><option value="">Todas</option><option value="C">🏙️ Ciudades</option><option value="P">🏘️ Pueblos</option><option value="A">🏡 Comunidades</option></select><select id="cEtnia"><option value="">Todos los pueblos indígenas</option>${E.map(e => `<option value="${e.id}">${esc(e.n)}</option>`).join('')}</select></div>
+      <table class="tabla"><thead><tr><th>Nombre</th><th>Tipo</th><th>Municipio</th><th>Pueblo indígena</th><th></th></tr></thead><tbody id="cLista"></tbody></table><p class="tenue" id="cMas"></p></section>
+    <section id="a-transporte"><h2>Transporte</h2>
+      <p>${lin.length ? `En <b>${esc(ci?.nombre || d.cap)}</b> hay <b>${lin.length}</b> recorridos: ${tiposL.map(t => `${TIPOS[t]?.[1] || ''} ${tipoNombre(t)} (${lin.filter(l => l.tipo === t).length})`).join(', ')}. <a href="#" id="verLineasDep">Ver las líneas</a>` : `Todavía no tenemos recorridos de transporte urbano en ${esc(d.cap)}. Para moverte puedes usar taxi${['Beni', 'Pando'].includes(d.n) ? ', mototaxi' : ''} o caminar; mira abajo las terminales para viajar a otras ciudades.`}</p>
+      ${ci?.pasajes?.length ? `<div class="pasajes">${ci.pasajes.map(p => `<div class="pasaje"><div class="tipo">${TIPOS[p.tipo]?.[1] || ''} ${esc(tipoNombre(p.tipo).toUpperCase())}</div><b>${p.min === p.max ? bs(p.min) : bs(p.min) + ' – ' + bs(p.max)}</b><div class="tenue">Pasaje de referencia · ${esc(p.fecha || '')}</div></div>`).join('')}</div>` : ''}
+      <h3>Terminales, paradas, aeropuertos y estaciones <span class="cuenta">${T.length}</span></h3>
+      <table class="tabla"><thead><tr><th>Lugar</th><th>Tipo</th><th>Ubicación</th><th></th></tr></thead><tbody>${T.map(t => `<tr><td><b>${esc(t[0])}</b></td><td>${TERM[t[1]]?.[1] || ''} ${esc(TERM[t[1]]?.[0] || t[1])}</td><td>${esc(t[4])}</td><td><button class="btnMapa" data-ll="${t[2]},${t[3]}" data-n="${esc(t[0])}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="4">Sin datos.</td></tr>'}</tbody></table></section>
+    <section id="a-historia"><h2>Historia Cultural</h2>${hd || d.id === 7 ? `<a class="histLink" href="#/historia/${d.hist}" style="${hd ? `background-image:linear-gradient(90deg,rgba(20,14,10,.9),rgba(20,14,10,.3)),url(img/${hd.portada})` : `background:${d.col}`}"><b>Recorre las salas de ${esc(d.n)}</b><span>${hd ? `${hd.salas.length} salas · ${hd.cultura?.length || 0} fichas de cultura` : 'Museo Camba'} →</span></a>` : ''}</section>
+    <p class="tenue">${esc(B.fuente)}. Los datos son de referencia y pueden tener errores; ayúdanos a mejorarlos desde la app.</p>`;
+  $$('.indice a', h).forEach(a => a.onclick = e => { e.preventDefault(); $('#a-' + a.dataset.a, h).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  $$('.btnMapa[data-ll]', h).forEach(b => b.onclick = () => { const [la, lo] = b.dataset.ll.split(',').map(Number); verEnMapa([la, lo], b.dataset.n, d.n); });
+  $('#verLineasDep')?.addEventListener('click', e => { e.preventDefault(); filtroTipo = ''; ponerCiudad(d.ciudad, false).then(() => irA('lineas')); });
+  const pintarM = () => { const q = norm($('#mFiltro').value); $('#mLista').innerHTML = M.filter(m => !q || norm(m[1]).includes(q)).map(m => `<tr><td><b>${esc(m[1])}</b></td><td>${numero(comPorMuni[m[0]] || 0)}</td><td>${esc((etnPorMuni[m[0]] || []).join(', ') || '—')}</td><td>${numero(m[5])}</td><td><button class="btnMapa" data-m="${m[0]}">Ver comunidades</button> <button class="btnMapa" data-ll="${m[3]},${m[4]}" data-n="${esc(m[1])}">Mapa</button></td></tr>`).join('');
+    $$('#mLista .btnMapa[data-ll]').forEach(b => b.onclick = () => { const [la, lo] = b.dataset.ll.split(',').map(Number); verEnMapa([la, lo], 'Municipio de ' + b.dataset.n, d.n); });
+    $$('#mLista .btnMapa[data-m]').forEach(b => b.onclick = () => { $('#cMuni').value = b.dataset.m; pintarC(); $('#a-comunidades').scrollIntoView({ behavior: 'smooth' }); }); };
+  const pintarC = () => { const q = norm($('#cFiltro').value), mu = +$('#cMuni').value, cl = $('#cClase').value, et = +$('#cEtnia').value;
+    const F = C.filter(c => (!mu || c[4] === mu) && (!cl || c[3] === cl) && (!et || c[6].includes(et)) && (!q || norm(c[0]).includes(q))), V = F.slice(0, 300), nE = Object.fromEntries(B.etnias.map(e => [e.id, e.n]));
+    $('#cLista').innerHTML = V.map((c, i) => `<tr><td><b>${esc(c[0])}</b></td><td>${CLASE[c[3]]?.[1] || ''} ${CLASE[c[3]]?.[0] || ''}</td><td>${esc(nomMuni[c[4]] || '')}</td><td>${esc(c[6].map(x => nE[x]).join(', ') || '—')}</td><td><button class="btnMapa" data-i="${C.indexOf(c)}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="5">No hay resultados.</td></tr>';
+    $('#cMas').textContent = F.length > 300 ? `Se muestran 300 de ${numero(F.length)}. Usa el buscador o elige un municipio para ver más.` : `${numero(F.length)} resultados.`;
+    $$('#cLista .btnMapa').forEach(b => b.onclick = () => { const c = C[+b.dataset.i]; verEnMapa([c[1], c[2]], c[0], `${nomMuni[c[4]] || ''}, ${d.n}`); }); };
+  $('#mFiltro').oninput = pintarM; ['cFiltro', 'cMuni', 'cClase', 'cEtnia'].forEach(x => $('#' + x).addEventListener(x === 'cFiltro' ? 'input' : 'change', pintarC)); pintarM(); pintarC();
+  // mapa del departamento
+  if (miniMapa) { miniMapa.remove(); miniMapa = null; }
+  miniMapa = new maplibregl.Map({ locale: LOCALE, container: 'miniMapa', style: 'https://tiles.openfreemap.org/styles/liberty', bounds: (() => { const b = new maplibregl.LngLatBounds(); M.forEach(m => b.extend([m[4], m[3]])); return b; })(), fitBoundsOptions: { padding: 40 }, attributionControl: false, cooperativeGestures: true });
+  miniMapa.addControl(new maplibregl.NavigationControl(), 'top-right'); miniMapa.addControl(new maplibregl.AttributionControl({ compact: true }));
+  miniMapa.on('load', () => {
+    miniMapa.addSource('m', { type: 'geojson', data: fc(M.map(m => ({ type: 'Feature', properties: { n: m[1], l: m[5], c: comPorMuni[m[0]] || 0, e: (etnPorMuni[m[0]] || []).join(', ') }, geometry: { type: 'Point', coordinates: [m[4], m[3]] } }))) });
+    miniMapa.addLayer({ id: 'm', type: 'circle', source: 'm', paint: { 'circle-color': d.col, 'circle-opacity': .75, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2, 'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'l']], 0, 5, 20, 12, 80, 28] } });
+    miniMapa.addLayer({ id: 'mt', type: 'symbol', source: 'm', layout: { 'text-field': ['get', 'n'], 'text-size': 11, 'text-offset': [0, 1.4], 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#111', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    miniMapa.on('click', 'm', e => { const p = e.features[0].properties; new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${esc(p.n)}</b><br>${numero(p.c)} ciudades, pueblos y comunidades<br>${numero(p.l)} lugares registrados${p.e ? `<br>🪶 ${esc(p.e)}` : ''}`).addTo(miniMapa); });
+    miniMapa.on('mouseenter', 'm', () => miniMapa.getCanvas().style.cursor = 'pointer'); miniMapa.on('mouseleave', 'm', () => miniMapa.getCanvas().style.cursor = '');
+  });
+}
+
+/* ------------------------------------------------------------------ dónde estoy / dónde busco */
+const U = { dep: 0, muni: 0, com: null, etnia: 0, centro: null };
+function centroBusqueda() { if (U.centro) return U.centro; const c = ciudadInfo(S.ciudad); return [c.lat, c.lng]; }
+async function armarUbicacion() {
+  const B = await datosDeptos();
+  const sd = $('#uDep'), sm = $('#uMuni'), sc = $('#uCom'), se = $('#uEtnia');
+  sd.innerHTML = '<option value="">Elige el departamento…</option>' + DEPS.map(d => `<option value="${d.id}">${d.ico} ${esc(d.n)}</option>`).join('');
+  sd.onchange = () => elegirDep(+sd.value, true); sm.onchange = () => elegirMuni(+sm.value, true); se.onchange = () => { U.etnia = +se.value; llenarCom(); };
+  sc.onchange = () => { const c = U.lista?.[+sc.value]; if (c) elegirCom(c, true); };
+  $('#uGps').onclick = () => detectar(true);
+  try { const p = await navigator.permissions?.query({ name: 'geolocation' }); if (p?.state === 'granted' || !localStorage.getItem('vb_gps_pedido')) detectar(false); } catch (e) { detectar(false); }
+}
+async function elegirDep(id, mover) {
+  U.dep = id; U.muni = 0; U.com = null; U.etnia = 0; const d = DEPS.find(x => x.id === id);
+  $('#uDep').value = id || ''; const M = S.dep.munis.filter(m => m[2] === id).sort((a, b) => a[1].localeCompare(b[1]));
+  $('#uMuni').innerHTML = '<option value="">Todos los municipios</option>' + M.map(m => `<option value="${m[0]}">${esc(m[1])}</option>`).join(''); $('#uMuni').disabled = !id;
+  if (!id) { $('#uCom').disabled = $('#uEtnia').disabled = true; return; }
+  if (d.ciudad !== S.ciudad) ponerCiudad(d.ciudad, false);
+  if (mover) { const b = new maplibregl.LngLatBounds(); M.forEach(m => b.extend([m[4], m[3]])); map.fitBounds(b, { padding: 40, duration: 800 }); U.centro = [ciudadInfo(d.ciudad).lat, ciudadInfo(d.ciudad).lng]; }
+  U.coms = await comunidadesDe(id); llenarEtnias(); llenarCom(); resumenUbic();
+}
+async function elegirMuni(id, mover) {
+  U.muni = id; U.com = null; U.etnia = 0; $('#uMuni').value = id || '';
+  const m = S.dep.munis.find(x => x[0] === id); if (m && mover) { map.flyTo({ center: [m[4], m[3]], zoom: 11.5 }); U.centro = [m[3], m[4]]; }
+  llenarEtnias(); llenarCom(); resumenUbic();
+}
+function elegirCom(c, mover) {
+  U.com = c; if (c[4] !== U.muni) { U.muni = c[4]; $('#uMuni').value = c[4]; llenarEtnias(); }
+  if (mover) map.flyTo({ center: [c[2], c[1]], zoom: c[3] === 'C' ? 13 : 14.5 }); U.centro = [c[1], c[2]];
+  llenarCom(); resumenUbic();
+}
+function etniasAqui() { const ids = U.muni ? [U.muni] : S.dep.munis.filter(m => m[2] === U.dep).map(m => m[0]); return S.dep.etnias.filter(e => e.munis.some(m => ids.includes(m))); }
+function llenarEtnias() { const E = etniasAqui(); $('#uEtnia').innerHTML = `<option value="">Todos los pueblos indígenas (${E.length})</option>` + E.map(e => `<option value="${e.id}">🪶 ${esc(e.n)}</option>`).join(''); $('#uEtnia').disabled = !E.length; $('#uEtnia').value = U.etnia || ''; }
+function llenarCom() {
+  const base = (U.coms || []).filter(c => !U.muni || c[4] === U.muni); let L = base.filter(c => !U.etnia || c[6].includes(U.etnia)), todas = false;
+  if (U.etnia && !L.length) { L = base; todas = true; } L = L.slice(0, 1500);
+  U.lista = L; const sc = $('#uCom'); sc.disabled = !L.length;
+  sc.innerHTML = `<option value="">${L.length ? (todas ? `Comunidades del municipio (${numero(L.length)})` : U.etnia ? `Comunidades de este pueblo indígena (${numero(L.length)})` : `Ciudad, pueblo o comunidad (${numero(L.length)})`) : 'Sin comunidades registradas'}</option>` + L.map((c, i) => `<option value="${i}">${CLASE[c[3]]?.[1] || ''} ${esc(c[0])}</option>`).join('');
+  if (U.com) { const i = L.indexOf(U.com); if (i >= 0) sc.value = i; }
+}
+function resumenUbic(gps) {
+  const d = DEPS.find(x => x.id === U.dep), m = S.dep.munis.find(x => x[0] === U.muni), nE = Object.fromEntries(S.dep.etnias.map(e => [e.id, e.n]));
+  const et = U.com?.[6]?.length ? U.com[6].map(x => nE[x]) : U.muni ? etniasAqui().map(e => e.n) : [];
+  const partes = [U.com && (!m || norm(U.com[0]) !== norm(m[1])) ? `${CLASE[U.com[3]]?.[0] || ''} ${U.com[0]}` : '', m ? `municipio de ${m[1]}` : '', d?.n].filter(Boolean);
+  $('#uResumen').innerHTML = partes.length ? `${gps ? '📍 <b>Estás en:</b>' : '🔎 <b>Buscando en:</b>'} ${esc(partes.join(', '))}${et.length ? `<br>🪶 ${esc(et.join(', '))}` : ''}${d ? ` · <a href="#/departamentos/${d.id}">ver todo sobre ${esc(d.n)}</a>` : ''}` : '';
+}
+async function detectar(manual) {
+  if (!navigator.geolocation) { if (manual) aviso('Tu navegador no permite usar la ubicación. Elige el departamento en la lista.'); return; }
+  localStorage.setItem('vb_gps_pedido', '1'); $('#uResumen').textContent = '📍 Buscando dónde estás…';
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const yo = [pos.coords.latitude, pos.coords.longitude];
+    if (yo[0] < -23.2 || yo[0] > -9.5 || yo[1] < -69.8 || yo[1] > -57.3) { $('#uResumen').innerHTML = '📍 Parece que no estás en Bolivia. Elige el departamento que quieres ver.'; return; }
+    const cerca = S.dep.munis.map(m => [m, dist(yo, [m[3], m[4]])]).sort((a, b) => a[1] - b[1]).slice(0, 6);
+    const deps = [...new Set(cerca.map(x => x[0][2]))]; let mejor = null;
+    for (const dId of deps) { const C = await comunidadesDe(dId); for (const c of C) { const dd = dist(yo, [c[1], c[2]]); if (!mejor || dd < mejor[1]) mejor = [c, dd, dId]; } }
+    const dep = mejor ? mejor[2] : cerca[0][0][2];
+    await elegirDep(dep, false);
+    // municipio: el de las comunidades más próximas (acierta mejor en los límites)
+    const C = U.coms.map(c => [c, dist(yo, [c[1], c[2]])]).sort((a, b) => a[1] - b[1]).slice(0, 7), votos = {};
+    C.forEach(x => votos[x[0][4]] = (votos[x[0][4]] || 0) + 1); const mu = +Object.entries(votos).sort((a, b) => b[1] - a[1])[0]?.[0] || cerca[0][0][0];
+    await elegirMuni(mu, false); if (mejor && mejor[1] < 3000) elegirCom(mejor[0], false); U.centro = yo;
+    resumenUbic(true); map.flyTo({ center: [yo[1], yo[0]], zoom: 14 });
+    ponerOrigen({ nombre: 'Mi ubicación', lat: yo[0], lng: yo[1] }, false);
+  }, () => { $('#uResumen').innerHTML = manual ? '📍 No se pudo obtener tu ubicación. Elige el departamento en la lista.' : ''; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+
 /* ------------------------------------------------------------------ historia cultural */
 let voz = null;
 function escuchar(texto, btn) {
@@ -571,7 +739,7 @@ function pagInfo() {
     $('#ciudad').innerHTML = opcionesCiudad();
     $('#ciudad').onchange = () => ponerCiudad($('#ciudad').value);
     await ponerCiudad(ini, !location.hash || location.hash.startsWith('#/mapa'));
-    ruta(); cargarTodas();
+    ruta(); cargarTodas(); datosDeptos().then(() => { armarIndice(); armarUbicacion(); }).catch(() => {});
   } catch (e) { console.error(e); aviso('No se pudieron cargar los datos. Revisa tu conexión y recarga la página.', 8000); }
 })();
 })();
