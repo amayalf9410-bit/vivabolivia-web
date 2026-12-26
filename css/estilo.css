@@ -52,7 +52,7 @@ select,input[type=search],.filtro{font:inherit;font-size:14px;border:1.5px solid
 .sugerencias li .ico{font-size:18px;line-height:1.3}
 .sugerencias li b{display:block;font-size:14px;font-weight:600}
 .sugerencias li small{color:var(--tenue);font-size:12px}
-.modos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.modos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.modos button{font-size:12px!important;padding:8px 2px!important}
 .modos button{font:inherit;font-size:13px;font-weight:600;border:1.5px solid var(--borde);background:#fff;border-radius:12px;padding:9px 4px;cursor:pointer;color:var(--tenue)}
 .modos button.on{background:var(--verde);border-color:var(--verde);color:#fff}
 .boton{font:inherit;font-weight:700;font-size:15px;background:var(--verde);color:#fff;border:0;border-radius:14px;padding:13px;cursor:pointer}
@@ -163,3 +163,17 @@ select,input[type=search],.filtro{font:inherit;font-size:14px;border:1.5px solid
   #s-mapa{flex-direction:column}.panel{width:auto;max-height:52vh}.mapa{min-height:48vh}
   .sala{grid-template-columns:1fr}.sala:nth-child(even) .cuadro{order:0}.deptos,.llamadas{grid-template-columns:1fr}
 }
+
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:-6px 0 18px}
+.chips button{font:inherit;font-size:13px;font-weight:600;border:1.5px solid var(--borde);background:#fff;color:var(--tenue);border-radius:999px;padding:7px 14px;cursor:pointer}
+.chips button.on{background:var(--verde);border-color:var(--verde);color:#fff}
+.formas{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
+.forma{background:#fff;border:1.5px solid var(--borde);border-radius:16px;padding:14px 16px;display:flex;gap:14px}
+.forma .fIco{font-size:34px;line-height:1}.forma b{font-size:16px}.forma p{margin:4px 0;font-size:13px;line-height:1.5;color:var(--tenue)}
+.seguir{background:var(--verdeOsc);color:#fff;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.seguir .segCab{display:flex;justify-content:space-between;align-items:center}
+.seguir .segPaso{display:flex;gap:12px;align-items:flex-start;background:rgba(255,255,255,.08);border-radius:12px;padding:12px}
+.seguir #segIco{font-size:30px;line-height:1}.seguir #segTxt{font-size:16px;font-weight:600;line-height:1.4}.seguir .tenue{color:#bfe3cc}
+.seguir .segBtns{display:flex;gap:8px;align-items:center;justify-content:space-between}.seguir .segBtns .boton{padding:9px 12px;font-size:13px}
+.seguir .pasos{max-height:200px}.seguir .pasos li{border-color:rgba(255,255,255,.12);color:#e4f2ea}
+.yo{width:20px;height:20px;border-radius:50%;background:#1E88E5;border:4px solid #fff;box-shadow:0 0 0 6px rgba(30,136,229,.3)}
