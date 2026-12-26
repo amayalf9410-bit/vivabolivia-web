@@ -47,7 +47,7 @@ function encuadrar(puntos, pad = 70) { if (!puntos.length) return; const b = new
 function limpiarMapa() { enMapa(() => { ['lineas', 'ruta', 'caminar'].forEach(s => map.getSource(s).setData(vacio)); }); }
 function marcador(color, ll, texto) { const d = el('div', { class: 'marcador' }); d.style.background = color; const m = new maplibregl.Marker({ element: d, anchor: 'bottom-left' }).setLngLat([ll[1], ll[0]]); if (texto) m.setPopup(new maplibregl.Popup({ offset: 18 }).setHTML(texto)); return m.addTo(map); }
 let mkLugar = null;
-function verEnMapa(ll, nombre, detalle = '') { irA('mapa'); setTimeout(() => { map.resize(); if (mkLugar) mkLugar.remove(); mkLugar = marcador('#FFC20E', ll, `<b>${esc(nombre)}</b><br><small>${esc(detalle)}</small><br><a href="#" class="irAqui">Cómo llegar aquí</a>`); mkLugar.togglePopup(); map.flyTo({ center: [ll[1], ll[0]], zoom: 15 }); }, 60); }
+function verEnMapa(ll, nombre, detalle = '') { irA('mapa'); if (window.esCel?.() || matchMedia('(max-width:820px)').matches) setTimeout(() => hoja('baja'), 80); setTimeout(() => { map.resize(); if (mkLugar) mkLugar.remove(); mkLugar = marcador('#FFC20E', ll, `<b>${esc(nombre)}</b><br><small>${esc(detalle)}</small><br><a href="#" class="irAqui">Cómo llegar aquí</a>`); mkLugar.togglePopup(); map.flyTo({ center: [ll[1], ll[0]], zoom: 15 }); }, 60); }
 document.addEventListener('click', e => { if (e.target.matches('.irAqui')) { e.preventDefault(); const p = mkLugar.getLngLat(); const t = mkLugar.getPopup().getElement().querySelector('b')?.textContent || 'Destino'; ponerDestino({ nombre: t, lat: p.lat, lng: p.lng }); mkLugar.remove(); mkLugar = null; } });
 
 /* ------------------------------------------------------------------ navegación */
@@ -57,7 +57,9 @@ async function ruta() {
   const [, s = 'mapa', x] = location.hash.split('/'); const sec = SECC.includes(s) ? s : 'mapa';
   $$('.seccion').forEach(e => e.classList.toggle('activa', e.id === 's-' + sec || (e.id === 's-mapa')));
   $$('.seccion.pagina').forEach(e => e.classList.toggle('activa', e.id === 's-' + sec));
-  $$('#menu a').forEach(a => a.classList.toggle('on', a.dataset.s === sec));
+  document.body.classList.toggle('enMapa', sec === 'mapa');
+  $$('#menu a, #tabs a').forEach(a => a.classList.toggle('on', a.dataset.s === sec));
+  $('#btnMas')?.classList.toggle('on', ['terminales', 'lugares', 'jerga', 'ayuda', 'info'].includes(sec)); $('#masHoja').classList.remove('abierto');
   if (sec === 'mapa') setTimeout(() => map.resize(), 30);
   try {
     if (sec === 'departamentos') await pagDeptos(x);
@@ -629,7 +631,8 @@ function resumenUbic(gps) {
   const d = DEPS.find(x => x.id === U.dep), m = S.dep.munis.find(x => x[0] === U.muni), nE = Object.fromEntries(S.dep.etnias.map(e => [e.id, e.n]));
   const et = U.com?.[6]?.length ? U.com[6].map(x => nE[x]) : U.muni ? etniasAqui().map(e => e.n) : [];
   const partes = [U.com && (!m || norm(U.com[0]) !== norm(m[1])) ? `${CLASE[U.com[3]]?.[0] || ''} ${U.com[0]}` : '', m ? `municipio de ${m[1]}` : '', d?.n].filter(Boolean);
-  $('#uResumen').innerHTML = partes.length ? `${gps ? '📍 <b>Estás en:</b>' : '🔎 <b>Buscando en:</b>'} ${esc(partes.join(', '))}${et.length ? `<br>🪶 ${esc(et.join(', '))}` : ''}${d ? ` · <a href="#/departamentos/${d.id}">ver todo sobre ${esc(d.n)}</a>` : ''}` : '';
+  const corto = [U.com ? U.com[0] : m ? m[1] : '', d?.n].filter(Boolean).join(', ');
+  $('#uResumen').innerHTML = partes.length ? `<span class="uCorto">${gps ? '📍' : '🔎'} ${esc(corto)}</span><span class="uLargo">${gps ? '📍 <b>Estás en:</b>' : '🔎 <b>Buscando en:</b>'} ${esc(partes.join(', '))}</span><span class="uExtra">${et.length ? `<br>🪶 ${esc(et.join(', '))}` : ''}${d ? ` · <a href="#/departamentos/${d.id}">ver todo sobre ${esc(d.n)}</a>` : ''}</span>` : '';
 }
 async function detectar(manual) {
   if (!navigator.geolocation) { if (manual) aviso('Tu navegador no permite usar la ubicación. Elige el departamento en la lista.'); return; }
@@ -729,6 +732,19 @@ function pagInfo() {
     <div class="bloque"><h2 style="margin-top:0">Fuentes</h2><ul class="fuentes">${F.map(f => `<li><b>${esc(f[0])}</b> — ${esc(f[1])}. <a href="${f[2]}" target="_blank" rel="noopener">${esc(f[2].replace('https://', ''))}</a></li>`).join('')}</ul></div>
     <div class="bloque"><p style="margin:0">Hecho con cariño por <b>Luis &amp; María Amaya</b>, misioneros a tiempo integral sirviendo en Bolivia y las naciones.</p></div>`;
 }
+
+/* ------------------------------------------------------------------ celular */
+const esCel = () => matchMedia('(max-width:820px)').matches;
+function hoja(estado) { const p = $('#panel'); p.classList.remove('alta', 'baja'); if (estado) p.classList.add(estado); $('#asaTxt').textContent = estado === 'alta' ? 'Toca para achicar' : 'Toca para ver más'; if (estado !== 'alta') p.scrollTop = 0; }
+$('#asa').onclick = () => hoja($('#panel').classList.contains('alta') ? 'baja' : 'alta');
+(() => { let y0 = null; const a = $('#asa'); a.addEventListener('touchstart', e => y0 = e.touches[0].clientY, { passive: true }); a.addEventListener('touchend', e => { if (y0 == null) return; const dy = e.changedTouches[0].clientY - y0; if (dy < -30) hoja('alta'); else if (dy > 30) hoja('baja'); y0 = null; }); })();
+$('#btnMas').onclick = () => $('#masHoja').classList.toggle('abierto');
+$('#masHoja').onclick = e => { if (e.target.id === 'masHoja') $('#masHoja').classList.remove('abierto'); };
+$('#uToggle').onclick = () => { const u = $('#ubic'); u.classList.toggle('cerrado'); $('#uToggle').textContent = u.classList.contains('cerrado') ? 'Cambiar' : 'Listo'; if (esCel() && !u.classList.contains('cerrado')) hoja('alta'); };
+['origen', 'destino'].forEach(id => $('#' + id).addEventListener('focus', () => { if (esCel()) hoja('alta'); }));
+new MutationObserver(() => { const r = !!$('#resultado').querySelector('.tarjeta, h3'); $('#panel').classList.toggle('conRes', r); if (esCel() && r) { hoja(''); $('#panel').scrollTop = 0; } }).observe($('#resultado'), { childList: true });
+if (esCel()) hoja('baja');
+document.addEventListener('click', e => { const sug = e.target.closest('#sugerencias li'); if (sug && esCel()) setTimeout(() => hoja(''), 50); });
 
 /* ------------------------------------------------------------------ inicio */
 (async () => {
