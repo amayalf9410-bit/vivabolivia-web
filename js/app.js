@@ -20,7 +20,7 @@ const TIPOS = { MICRO: ['Micro', '🚌'], MINIBUS: ['Minibús', '🚐'], TRUFI: 
 const TERM = { TERMINAL: ['Terminal de buses', '🚌'], PARADA: ['Parada interprovincial', '🚏'], AEROPUERTO: ['Aeropuerto', '✈️'], TELEFERICO: ['Estación de teleférico', '🚡'], TREN: ['Estación de tren', '🚆'] };
 const CAT = { TURISMO: '🏛️', EDUCACION: '🎓', SALUD: '🏥', HOSPITAL: '🏥', COMIDA: '🍽️', RESTAURANTE: '🍽️', MERCADO: '🧺', BANCO: '🏦', IGLESIA: '⛪', PARQUE: '🌳', HOTEL: '🛏️', TIENDA: '🛍️', GOBIERNO: '🏢', POLICIA: '👮', TRANSPORTE: '🚌', DEPORTE: '⚽', CULTURA: '🎭', COMBUSTIBLE: '⛽', FARMACIA: '💊' };
 
-const S = { bo: null, ciudad: null, ciudades: {}, pueblos: [], indice: [], origen: null, destino: null, modo: 'micro', mkO: null, mkD: null, historia: null, museoSC: null, jerga: null, mapaListo: false, colaMapa: [] };
+const S = { bo: null, ciudad: null, ciudades: {}, pueblos: [], indice: [], origen: null, destino: null, modo: 'publico', mkO: null, mkD: null, historia: null, museoSC: null, jerga: null, mapaListo: false, colaMapa: [] };
 
 /* ------------------------------------------------------------------ mapa */
 const map = new maplibregl.Map({ container: 'mapa', style: 'https://tiles.openfreemap.org/styles/liberty', center: [-64.6, -16.6], zoom: 5.2, attributionControl: false });
@@ -73,7 +73,7 @@ window.addEventListener('hashchange', ruta);
 
 /* ------------------------------------------------------------------ datos */
 async function cargarCiudad(id) {
-  if (!S.ciudades[id]) S.ciudades[id] = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; }); return d; });
+  if (!S.ciudades[id]) { const pr = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; l.ciudad = id; }); pr.listo = d; return d; }); S.ciudades[id] = pr; }
   return S.ciudades[id];
 }
 const pts = l => l.pts || (l.pts = decode(l.trazo));
@@ -85,15 +85,26 @@ function selectorCiudad(sel, valor, onCambio) {
 async function ponerCiudad(id, volar = true) {
   S.ciudad = id; localStorage.setItem('vb_ciudad', id); $('#ciudad').value = id;
   const c = ciudadInfo(id); if (volar) map.flyTo({ center: [c.lng, c.lat], zoom: 12.3 });
-  const d = await cargarCiudad(id); armarIndice(d);
+  await cargarCiudad(id); armarIndice();
 }
-function armarIndice(d) {
-  const it = [];
+/* Todas las ciudades se cargan en segundo plano: así el buscador encuentra el teleférico, el tren o cualquier línea de Bolivia. */
+async function cargarTodas() { await Promise.all(S.bo.ciudades.map(c => cargarCiudad(c.id).catch(() => null))); S.todasListas = true; armarIndice(); }
+const tipoNombre = t => TIPOS[t]?.[0] || t;
+function armarIndice() {
+  const it = [], vistas = new Set();
   for (const p of S.pueblos) it.push({ n: p[0], d: p[4] ? `Pueblo · ${p[4]}` : 'Pueblo', lat: p[1], lng: p[2], ico: p[3] === 'C' ? '🏙️' : '🏘️', peso: p[3] === 'C' ? 3 : 1 });
-  for (const t of S.bo.terminales) it.push({ n: t[0], d: `${TERM[t[1]]?.[0] || t[1]} · ${t[4] || ''}`, lat: t[2], lng: t[3], ico: TERM[t[1]]?.[1] || '🚌', peso: 2 });
-  for (const l of d.lugares || []) it.push({ n: l[0], d: (l[4] || '').slice(0, 90), lat: l[2], lng: l[3], ico: CAT[l[1]] || '📍', peso: 2 });
-  for (const l of d.lineas) it.push({ n: `Línea ${l.codigo} · ${l.nombre}`, d: TIPOS[l.tipo]?.[0] || l.tipo, linea: l, ico: TIPOS[l.tipo]?.[1] || '🚌', peso: 2 });
-  it.forEach(x => x.k = norm(x.n)); S.indice = it;
+  for (const t of S.bo.terminales) it.push({ n: t[0], d: `${TERM[t[1]]?.[0] || t[1]} · ${t[4] || ''}`, lat: t[2], lng: t[3], ico: TERM[t[1]]?.[1] || '🚌', peso: 3, extra: TERM[t[1]]?.[0] });
+  for (const [id, pr] of Object.entries(S.ciudades)) {
+    const d = pr.listo; if (!d) continue;
+    if (id === S.ciudad) for (const l of d.lugares || []) it.push({ n: l[0], d: (l[4] || '').slice(0, 90), lat: l[2], lng: l[3], ico: CAT[l[1]] || '📍', peso: 2 });
+    for (const l of d.lineas) {
+      const cn = ciudadInfo(id)?.nombre || '';
+      it.push({ n: `${tipoNombre(l.tipo)} ${l.codigo} · ${l.nombre}`, d: `${cn}${l.opera ? ' · ' + l.opera : ''}`, linea: l, ico: TIPOS[l.tipo]?.[1] || '🚌', peso: l.tipo === 'TELEFERICO' || l.tipo === 'TREN' ? 3 : 2, extra: `${l.opera || ''} ${l.tipo === 'TELEFERICO' ? 'teleferico mi teleferico cable' : ''} ${l.tipo === 'TREN' ? 'tren mi tren ferrocarril' : ''} ${l.tipo === 'BUS' ? 'bus pumakatari puma katari' : ''}` });
+      for (const p of l.paradas || []) { const k = p[0] + l.tipo + l.codigo; if (vistas.has(k)) continue; vistas.add(k);
+        it.push({ n: `Estación ${p[0]}`, d: `${tipoNombre(l.tipo)} ${l.codigo} · ${cn}`, lat: p[1], lng: p[2], ico: TIPOS[l.tipo]?.[1] || '🚏', peso: 3, extra: tipoNombre(l.tipo) }); }
+    }
+  }
+  it.forEach(x => x.k = norm(x.n + ' ' + (x.extra || '') + ' ' + (x.linea ? x.d : ''))); S.indice = it;
 }
 
 /* ------------------------------------------------------------------ buscador */
@@ -123,7 +134,7 @@ function alEscribir(inp) {
 }
 function elegir(x) {
   pintarSug([]);
-  if (x.linea) { verLinea(x.linea); campoActivo.value = ''; return; }
+  if (x.linea) { if (x.linea.ciudad !== S.ciudad) ponerCiudad(x.linea.ciudad, false); verLinea(x.linea); campoActivo.value = ''; return; }
   const p = { nombre: x.n, lat: x.lat, lng: x.lng };
   if (campoActivo.id === 'origen') ponerOrigen(p); else ponerDestino(p);
 }
@@ -143,8 +154,9 @@ function elegir(x) {
 $('#sugerencias').addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); elegir(ultimas[+li.dataset.i]); } });
 document.addEventListener('click', e => { if (!e.target.closest('.buscador')) pintarSug([]); });
 
-function ponerOrigen(p, mover = true) { S.origen = p; $('#origen').value = p.nombre; if (S.mkO) S.mkO.remove(); S.mkO = marcador('#009A4E', [p.lat, p.lng], `<b>Partida</b><br>${esc(p.nombre)}`); if (mover && !S.destino) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.destino) comoLlegar(); }
-function ponerDestino(p, mover = true) { S.destino = p; $('#destino').value = p.nombre; if (S.mkD) S.mkD.remove(); S.mkD = marcador('#C8102E', [p.lat, p.lng], `<b>Destino</b><br>${esc(p.nombre)}`); if (mover && !S.origen) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.origen) comoLlegar(); }
+function ciudadCerca(p) { const c = S.bo.ciudades.map(c => [c, dist([c.lat, c.lng], [p.lat, p.lng])]).filter(x => x[1] < x[0].radioKm * 1000).sort((a, b) => a[1] - b[1])[0]; if (c && c[0].id !== S.ciudad) ponerCiudad(c[0].id, false); }
+function ponerOrigen(p, mover = true) { ciudadCerca(p); S.origen = p; $('#origen').value = p.nombre; if (S.mkO) S.mkO.remove(); S.mkO = marcador('#009A4E', [p.lat, p.lng], `<b>Partida</b><br>${esc(p.nombre)}`); if (mover && !S.destino) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.destino) comoLlegar(); }
+function ponerDestino(p, mover = true) { ciudadCerca(p); S.destino = p; $('#destino').value = p.nombre; if (S.mkD) S.mkD.remove(); S.mkD = marcador('#C8102E', [p.lat, p.lng], `<b>Destino</b><br>${esc(p.nombre)}`); if (mover && !S.origen) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.origen) comoLlegar(); }
 map.on('click', e => { if (e.originalEvent.target.closest('.maplibregl-marker')) return; ponerDestino({ nombre: `Punto en el mapa (${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)})`, lat: e.lngLat.lat, lng: e.lngLat.lng }, false); });
 map.on('contextmenu', e => ponerOrigen({ nombre: `Punto en el mapa (${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)})`, lat: e.lngLat.lat, lng: e.lngLat.lng }, false));
 $('#miUbic').onclick = () => {
@@ -160,23 +172,43 @@ $('#comoLlegar').onclick = () => {
 };
 
 /* ------------------------------------------------------------------ cómo llegar */
-const VALHALLA = { auto: 'auto', moto: 'motorcycle', pie: 'pedestrian' };
+const MODOS = {
+  publico: { n: '🚌 Transporte público', c: null },
+  auto: { n: '🚗 En auto', c: 'auto' }, taxi: { n: '🚕 En taxi o radiotaxi', c: 'taxi' }, moto: { n: '🏍️ En moto', c: 'motorcycle' },
+  mototaxi: { n: '🛵 En mototaxi', c: 'motorcycle' }, bici: { n: '🚲 En bicicleta', c: 'bicycle' }, pie: { n: '🚶 A pie', c: 'pedestrian' },
+  ciudades: { n: '🧭 Entre ciudades', c: 'auto' },
+};
+const NOTA_MODO = {
+  taxi: 'El taxi y el radiotaxi no tienen taxímetro: acuerda el precio con el chofer antes de subir. Prefiere radiotaxis con número y nombre de empresa visibles.',
+  mototaxi: 'El mototaxi es común en ciudades y pueblos del oriente y la Amazonía (por ejemplo Trinidad, Riberalta, Cobija). Acuerda el precio antes y usa casco.',
+  bici: 'Ruta sugerida para bicicleta según OpenStreetMap. Ten cuidado en avenidas con mucho tráfico.',
+};
+let ultimaRuta = null;
 async function comoLlegar() {
-  const res = $('#resultado'); limpiarMapa();
-  if (S.modo === 'micro') return planMicro();
+  const res = $('#resultado'); limpiarMapa(); pararSeguir();
+  const lejos = dist([S.origen.lat, S.origen.lng], [S.destino.lat, S.destino.lng]) > 35000;
+  if (S.modo === 'publico') return lejos ? planCiudades(true) : planPublico();
+  if (S.modo === 'ciudades') return planCiudades(false);
   res.innerHTML = '<div class="tarjeta">Calculando la ruta…</div>';
-  const q = { locations: [{ lat: S.origen.lat, lon: S.origen.lng }, { lat: S.destino.lat, lon: S.destino.lng }], costing: VALHALLA[S.modo], units: 'kilometers', language: 'es-ES', directions_options: { language: 'es-ES' } };
   try {
-    const r = await fetch('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
-    const j = await r.json(); if (!j.trip) throw new Error(j.error || 'sin ruta');
-    const leg = j.trip.legs[0], coords = decode(leg.shape, 6), sm = j.trip.summary;
-    enMapa(() => map.getSource('ruta').setData(fc([lineaGeo(coords, { color: S.modo === 'pie' ? '#0B63C4' : '#00C060' })])));
-    encuadrar(coords, 80);
-    const nom = { auto: '🚗 En auto', moto: '🏍️ En moto', pie: '🚶 A pie' }[S.modo];
-    res.innerHTML = `<div class="tarjeta"><h4>${nom}</h4><div class="resumen"><b>${min(sm.time)}</b><span>${km(sm.length * 1000)}</span></div>
-      <ol class="pasos">${leg.maneuvers.map(m => `<li>${esc(m.instruction)}<span>${m.length ? km(m.length * 1000) : ''}</span></li>`).join('')}</ol>
+    const r = await rutaValhalla(MODOS[S.modo].c === 'taxi' ? 'auto' : MODOS[S.modo].c);
+    enMapa(() => map.getSource('ruta').setData(fc([lineaGeo(r.coords, { color: S.modo === 'pie' ? '#0B63C4' : S.modo === 'bici' ? '#7B1FA2' : '#00C060' })])));
+    encuadrar(r.coords, 80);
+    ultimaRuta = { pasos: r.pasos, coords: r.coords, titulo: MODOS[S.modo].n };
+    res.innerHTML = `<div class="tarjeta"><h4>${MODOS[S.modo].n}</h4><div class="resumen"><b>${min(r.t)}</b><span>${km(r.m)}</span></div>
+      ${NOTA_MODO[S.modo] ? `<div class="nota" style="margin:6px 0 10px">${NOTA_MODO[S.modo]}</div>` : ''}
+      <button class="boton" id="btnSeguir">▶ Seguir la ruta</button>
+      <ol class="pasos">${r.pasos.map(p => `<li>${esc(p.t)}<span>${p.m ? km(p.m) : ''}</span></li>`).join('')}</ol>
       <p class="tenue">Ruta calculada con datos de OpenStreetMap. El tiempo es aproximado y no incluye el tráfico.</p></div>`;
+    $('#btnSeguir').onclick = () => seguir(ultimaRuta);
   } catch (e) { res.innerHTML = `<div class="tarjeta">No se pudo calcular la ruta en este momento. Revisa los puntos o inténtalo de nuevo en un rato.</div>`; }
+}
+async function rutaValhalla(costing, a = S.origen, b = S.destino) {
+  const q = { locations: [{ lat: a.lat, lon: a.lng }, { lat: b.lat, lon: b.lng }], costing, units: 'kilometers', language: 'es-ES', directions_options: { language: 'es-ES' } };
+  const r = await fetch('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)));
+  const j = await r.json(); if (!j.trip) throw new Error(j.error || 'sin ruta');
+  const leg = j.trip.legs[0], coords = decode(leg.shape, 6);
+  return { coords, t: j.trip.summary.time, m: j.trip.summary.length * 1000, pasos: leg.maneuvers.map(m => ({ t: m.instruction, m: m.length * 1000, p: coords[m.begin_shape_index] })) };
 }
 function cercanos(linea, p, maxM) {
   const P = pts(linea); let best = [Infinity, -1];
@@ -184,69 +216,183 @@ function cercanos(linea, p, maxM) {
   return best[0] <= maxM ? best : null;
 }
 function largo(P, a, b) { let s = 0; for (let i = a; i < b; i++) s += dist(P[i], P[i + 1]); return s; }
-async function planMicro() {
-  const res = $('#resultado'); res.innerHTML = '<div class="tarjeta">Buscando líneas que te lleven…</div>';
+const VEL = { MICRO: 5.2, MINIBUS: 5.6, TRUFI: 6, BUS: 5.6, TELEFERICO: 4.6, TREN: 9 };
+const ESPERA = { MICRO: 360, MINIBUS: 300, TRUFI: 300, BUS: 480, TELEFERICO: 90, TREN: 900 };
+function pasajeDe(l) { const p = ciudadInfo(l.ciudad)?.pasajes?.find(x => x.tipo === l.tipo); return p ? [p.min, p.max] : null; }
+function costoTotal(tramos) {
+  let a = 0, b = 0, prev = null;
+  for (const t of tramos) {
+    const l = t.l;
+    if (prev && l.tipo === 'TELEFERICO' && prev.tipo === 'TELEFERICO') { if (l.codigo.split(' ')[0] !== prev.codigo.split(' ')[0]) { a += 2; b += 2; } prev = l; continue; }
+    const p = pasajeDe(l); if (!p) return null; a += p[0]; b += p[1]; prev = l;
+  }
+  return [a, b];
+}
+/* Paradas con nombre entre dos puntos de la línea (teleférico, tren, PumaKatari…). */
+function paradasEntre(l, ia, ib) {
+  if (!l.paradas?.length) return [];
+  const P = pts(l), idx = l.paradas.map(p => { let b = [Infinity, 0]; for (let i = 0; i < P.length; i++) { const d = dist(P[i], [p[1], p[2]]); if (d < b[0]) b = [d, i]; } return [b[1], p]; });
+  return idx.filter(x => x[0] >= ia - 2 && x[0] <= ib + 2).map(x => x[1]);
+}
+async function planPublico() {
+  const res = $('#resultado'); res.innerHTML = '<div class="tarjeta">Buscando micros, minibuses, trufis, buses, teleférico y tren que te lleven…</div>';
   const o = [S.origen.lat, S.origen.lng], d = [S.destino.lat, S.destino.lng], directo = dist(o, d);
   const ids = S.bo.ciudades.filter(c => dist([c.lat, c.lng], o) < c.radioKm * 1000 || dist([c.lat, c.lng], d) < c.radioKm * 1000).map(c => c.id);
-  if (!ids.length) { res.innerHTML = '<div class="tarjeta">Todavía no tenemos líneas en esa zona. Prueba en auto, moto o a pie.</div>'; return; }
-  const opciones = [];
-  for (const id of ids) {
-    const c = await cargarCiudad(id);
-    for (const l of c.lineas) {
-      const a = cercanos(l, o, 600); if (!a) continue; const b = cercanos(l, d, 600); if (!b) continue;
-      if (b[1] <= a[1]) continue;
-      const P = pts(l), viaje = largo(P, a[1], b[1]); if (viaje > directo * 3.2 + 1500) continue;
-      const pie = a[0] + b[0], v = { MICRO: 5.2, MINIBUS: 5.6, TRUFI: 6, BUS: 5.6, TELEFERICO: 4.2, TREN: 8 }[l.tipo] || 5.2;
-      opciones.push({ l, a, b, pie, viaje, t: viaje / v + pie / 1.25 + (l.espera || 300), ciudad: id });
-    }
+  const lineas = (await Promise.all(ids.map(cargarCiudad))).flatMap(c => c.lineas);
+  if (!lineas.length) { res.innerHTML = '<div class="tarjeta">Todavía no tenemos recorridos de transporte en esa zona. Prueba en taxi, auto, moto o a pie, o mira las terminales en «Transporte y pasajes».</div>'; return; }
+  const A = [], B = [];
+  for (const l of lineas) { const a = cercanos(l, o, 650); if (a) A.push({ l, a }); const b = cercanos(l, d, 650); if (b) B.push({ l, b }); }
+  const ops = [];
+  // directas
+  for (const x of A) { const y = B.find(z => z.l === x.l); if (!y || y.b[1] <= x.a[1]) continue; const P = pts(x.l), v = largo(P, x.a[1], y.b[1]); if (v > directo * 3.2 + 1500) continue;
+    const tramos = [{ l: x.l, i: x.a[1], j: y.b[1], v }];
+    ops.push({ tramos, pieIni: x.a[0], pieFin: y.b[0], pieT: 0, t: v / (VEL[x.l.tipo] || 5.2) + (x.a[0] + y.b[0]) / 1.25 + (ESPERA[x.l.tipo] || 300) }); }
+  // con un trasbordo
+  const Ac = A.sort((p, q) => p.a[0] - q.a[0]).slice(0, 40), Bc = B.sort((p, q) => p.b[0] - q.b[0]).slice(0, 40);
+  for (const x of Ac) { const P = pts(x.l);
+    for (const y of Bc) { if (y.l === x.l || (y.l.codigo === x.l.codigo && y.l.tipo === x.l.tipo)) continue; const Q = pts(y.l);
+      let best = [Infinity, 0, 0];
+      for (let i = x.a[1] + 1; i < P.length; i += 2) for (let j = 0; j < y.b[1]; j += 2) { const dd = dist(P[i], Q[j]); if (dd < best[0]) best = [dd, i, j]; }
+      if (best[0] > 400) continue;
+      const v1 = largo(P, x.a[1], best[1]), v2 = largo(Q, best[2], y.b[1]); if (v1 + v2 > directo * 3 + 2500) continue;
+      const tramos = [{ l: x.l, i: x.a[1], j: best[1], v: v1 }, { l: y.l, i: best[2], j: y.b[1], v: v2 }];
+      ops.push({ tramos, pieIni: x.a[0], pieFin: y.b[0], pieT: best[0], t: v1 / (VEL[x.l.tipo] || 5.2) + v2 / (VEL[y.l.tipo] || 5.2) + (x.a[0] + y.b[0] + best[0]) / 1.25 + (ESPERA[x.l.tipo] || 300) + (ESPERA[y.l.tipo] || 300) + 120 }); } }
+  if (!ops.length) {
+    res.innerHTML = `<div class="tarjeta"><h4>No encontramos cómo ir en transporte público</h4><p>Ninguna línea que conocemos (ni con un trasbordo) une esos dos puntos. Puede que esa zona todavía no tenga datos.</p><button class="boton sec" id="probarTaxi">Ver la ruta en taxi</button></div>`;
+    $('#probarTaxi').onclick = () => $('#modos [data-m=taxi]').click(); return;
   }
-  if (!opciones.length) {
-    res.innerHTML = `<div class="tarjeta"><h4>No encontramos una línea directa</h4><p>Ninguna línea que conocemos pasa cerca de los dos puntos (a menos de 600 m). Puede que necesites hacer trasbordo, o que esa zona todavía no tenga datos.</p><button class="boton sec" id="probarAuto">Ver la ruta a pie o en auto</button></div>`;
-    $('#probarAuto').onclick = () => $('#modos [data-m=pie]').click(); return;
-  }
-  opciones.sort((x, y) => x.t - y.t);
+  ops.sort((p, q) => p.t - q.t);
   const vistas = new Set(), top = [];
-  for (const op of opciones) { const k = op.l.codigo + op.l.tipo; if (vistas.has(k)) continue; vistas.add(k); top.push(op); if (top.length === 6) break; }
-  const pas = id => ciudadInfo(id)?.pasajes || [];
-  res.innerHTML = `<h3 style="margin:4px 0 10px">Líneas que te llevan</h3>` + top.map((op, i) => {
-    const pj = pas(op.ciudad).find(p => p.tipo === op.l.tipo);
-    return `<div class="tarjeta linea" data-i="${i}" style="display:block">
-      <div style="display:flex;gap:12px;align-items:center"><span class="chip" style="background:${op.l.color}">${esc(op.l.codigo)}</span>
-      <div class="t"><b>${TIPOS[op.l.tipo]?.[1] || ''} ${esc(TIPOS[op.l.tipo]?.[0] || op.l.tipo)} · ${esc(op.l.nombre)}</b><small>Camina ${km(op.a[0])} hasta la línea · viaja ${km(op.viaje)} · camina ${km(op.b[0])}</small></div></div>
-      <div class="resumen" style="margin:8px 0 0"><b style="font-size:20px">~${min(op.t)}</b>${pj ? `<span class="tenue">Pasaje de referencia: ${pj.min === pj.max ? bs(pj.min) : bs(pj.min) + ' a ' + bs(pj.max)}</span>` : ''}</div></div>`;
-  }).join('') + `<p class="tenue">Los recorridos y pasajes son de referencia y pueden cambiar. Confirma con el chofer antes de subir.</p>`;
+  for (const op of ops) { const k = op.tramos.map(t => t.l.tipo + t.l.codigo).join('>'); if (vistas.has(k)) continue; vistas.add(k); top.push(op); if (top.length === 7) break; }
+  res.innerHTML = `<h3 style="margin:4px 0 10px">Cómo ir en transporte público</h3>` + top.map((op, i) => {
+    const c = costoTotal(op.tramos);
+    return `<div class="tarjeta linea" data-i="${i}" style="display:block"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${op.tramos.map(t => `<span class="chip" style="background:${t.l.color}" title="${esc(tipoNombre(t.l.tipo))}">${TIPOS[t.l.tipo]?.[1] || ''} ${esc(t.l.codigo)}</span>`).join('<span class="tenue">→</span>')}</div>
+      <div class="t" style="margin-top:6px">${op.tramos.map(t => `<b>${esc(tipoNombre(t.l.tipo))} ${esc(t.l.codigo)} · ${esc(t.l.nombre)}</b>`).join('')}<small>Caminas ${km(op.pieIni + op.pieFin + op.pieT)} en total${op.tramos.length > 1 ? ' · 1 trasbordo' : ' · sin trasbordo'}</small></div>
+      <div class="resumen" style="margin:8px 0 0"><b style="font-size:20px">~${min(op.t)}</b>${c ? `<span class="tenue">Pasaje de referencia: ${c[0] === c[1] ? bs(c[0]) : bs(c[0]) + ' a ' + bs(c[1])}</span>` : ''}</div></div>`;
+  }).join('') + `<button class="boton" id="btnSeguir">▶ Seguir la ruta elegida</button><p class="tenue">Los recorridos y pasajes son de referencia y pueden cambiar. Confirma con el chofer antes de subir.</p>`;
+  let elegida = top[0];
   const dibujar = op => {
-    const P = pts(op.l), tramo = P.slice(op.a[1], op.b[1] + 1);
-    enMapa(() => { map.getSource('lineas').setData(fc([lineaGeo(P, { color: op.l.color })])); map.getSource('lineas').setData(fc([lineaGeo(P, { color: op.l.color + '55' })])); map.getSource('ruta').setData(fc([lineaGeo(tramo, { color: op.l.color })])); map.getSource('caminar').setData(fc([lineaGeo([o, P[op.a[1]]]), lineaGeo([P[op.b[1]], d])])); });
-    encuadrar([o, d, ...tramo]);
-    $$('#resultado .linea').forEach(e => e.style.borderColor = e.dataset.i == top.indexOf(op) ? op.l.color : '');
+    elegida = op; const feats = [], walk = [], todo = [o, d];
+    let prevFin = o;
+    op.tramos.forEach((t, k) => { const P = pts(t.l), tramo = P.slice(t.i, t.j + 1); feats.push(lineaGeo(tramo, { color: t.l.color })); walk.push(lineaGeo([prevFin, tramo[0]])); prevFin = tramo[tramo.length - 1]; todo.push(...tramo); });
+    walk.push(lineaGeo([prevFin, d]));
+    enMapa(() => { map.getSource('lineas').setData(vacio); map.getSource('ruta').setData(fc(feats)); map.getSource('caminar').setData(fc(walk)); });
+    encuadrar(todo); $$('#resultado .linea').forEach(e => e.style.borderColor = +e.dataset.i === top.indexOf(op) ? op.tramos[0].l.color : '');
   };
   $$('#resultado .linea').forEach(e => e.onclick = () => dibujar(top[+e.dataset.i])); dibujar(top[0]);
+  $('#btnSeguir').onclick = () => seguir(pasosPublico(elegida, o, d));
+}
+function pasosPublico(op, o, d) {
+  const pasos = [], coords = [o];
+  op.tramos.forEach((t, k) => {
+    const P = pts(t.l), sube = P[t.i], baja = P[t.j], nombre = `${tipoNombre(t.l.tipo)} ${t.l.codigo} (${t.l.nombre})`;
+    const est = paradasEntre(t.l, t.i, t.j);
+    const subeN = est.length ? `la estación ${est[0][0]}` : 'la parada más cercana';
+    pasos.push({ t: k === 0 ? `Camina hasta ${subeN} y espera el ${nombre}.` : `Trasbordo: camina hasta ${subeN} y sube al ${nombre}.`, p: sube, ico: '🚶' });
+    pasos.push({ t: `Sube al ${nombre}.${t.l.info ? ' ' + t.l.info : ''}`, p: sube, ico: TIPOS[t.l.tipo]?.[1] || '🚌', color: t.l.color });
+    est.slice(1, -1).forEach(s => pasos.push({ t: `Pasas por la estación ${s[0]}.`, p: [s[1], s[2]], ico: '•', color: t.l.color }));
+    pasos.push({ t: `Bájate ${est.length > 1 ? 'en la estación ' + est[est.length - 1][0] : 'aquí'}.`, p: baja, ico: '🔔', bajar: true });
+    coords.push(...P.slice(t.i, t.j + 1));
+  });
+  pasos.push({ t: `Camina hasta tu destino: ${S.destino.nombre}.`, p: d, ico: '🏁' }); coords.push(d);
+  return { pasos, coords, titulo: 'Transporte público' };
+}
+async function planCiudades(desdePublico) {
+  const res = $('#resultado'); const o = [S.origen.lat, S.origen.lng], d = [S.destino.lat, S.destino.lng];
+  const cerca = (p, r) => S.bo.terminales.map(t => ({ t, m: dist(p, [t[2], t[3]]) })).filter(x => x.m < r).sort((a, b) => a.m - b.m);
+  const lista = (p) => { const L = cerca(p, 40000); const g = {}; L.forEach(x => (g[x.t[1]] ||= []).length < 3 && g[x.t[1]].push(x)); return Object.entries(g).map(([k, v]) => `<div style="margin:6px 0"><b>${TERM[k]?.[1] || ''} ${esc(TERM[k]?.[0] || k)}</b>${v.map(x => `<div class="tenue">• ${esc(x.t[0])} · a ${km(x.m)} <a href="#" class="irTerm" data-ll="${x.t[2]},${x.t[3]}" data-n="${esc(x.t[0])}">ver</a></div>`).join('')}</div>`).join('') || '<p class="tenue">No hay terminales registradas cerca.</p>'; };
+  res.innerHTML = `<div class="tarjeta"><h4>🧭 Viaje entre ciudades</h4>${desdePublico ? '<p class="tenue">Los puntos están en ciudades distintas: para ir de una ciudad a otra se usa bus interdepartamental, avión, tren o lancha.</p>' : ''}
+    <p style="font-size:14px">Opciones en Bolivia: <b>🚌 bus interdepartamental</b> desde las terminales, <b>✈️ avión</b> desde los aeropuertos, <b>🚆 tren</b> (oriente y occidente) y <b>⛴️ lancha</b> en el lago Titicaca y en los ríos de la Amazonía.</p>
+    <h4 style="margin-top:12px">Cerca de tu partida</h4>${lista(o)}<h4 style="margin-top:12px">Cerca de tu destino</h4>${lista(d)}
+    <div id="porCarretera" class="tenue">Calculando la ruta por carretera…</div></div>`;
+  $$('#resultado .irTerm').forEach(a => a.onclick = e => { e.preventDefault(); const [la, lo] = a.dataset.ll.split(',').map(Number); verEnMapa([la, lo], a.dataset.n); });
+  try { const r = await rutaValhalla('auto'); enMapa(() => map.getSource('ruta').setData(fc([lineaGeo(r.coords, { color: '#00C060' })]))); encuadrar(r.coords, 60);
+    ultimaRuta = { pasos: r.pasos, coords: r.coords, titulo: 'Por carretera' };
+    $('#porCarretera').innerHTML = `<h4 style="margin-top:12px;color:var(--texto)">🛣️ Por carretera (auto o bus)</h4><div class="resumen"><b>${min(r.t)}</b><span>${km(r.m)}</span></div><button class="boton sec" id="btnSeguir">▶ Seguir la ruta por carretera</button>`;
+    $('#btnSeguir').onclick = () => seguir(ultimaRuta);
+  } catch (e) { $('#porCarretera').textContent = 'No se pudo calcular la ruta por carretera en este momento.'; }
+}
+
+/* ------------------------------------------------------------------ seguir la ruta */
+const SEG = { r: null, i: 0, watch: null, mk: null, avisado: false };
+function seguir(r) {
+  if (!r?.pasos?.length) return;
+  SEG.r = r; SEG.i = 0; SEG.avisado = false; pintarSeguir(); irPaso(0);
+}
+function pararSeguir() { if (SEG.watch != null) navigator.geolocation.clearWatch(SEG.watch); SEG.watch = null; if (SEG.mk) { SEG.mk.remove(); SEG.mk = null; } $('#seguir')?.remove(); SEG.r = null; }
+function pintarSeguir() {
+  $('#seguir')?.remove();
+  const box = el('div', { id: 'seguir', class: 'seguir' });
+  box.innerHTML = `<div class="segCab"><b>▶ ${esc(SEG.r.titulo)}</b><button class="mini" id="segCerrar" title="Terminar">✕</button></div>
+    <div class="segPaso"><span id="segIco"></span><div><div id="segTxt"></div><small id="segDist" class="tenue"></small></div></div>
+    <div class="segBtns"><button class="boton sec" id="segAnt">◀ Anterior</button><span id="segNum" class="tenue"></span><button class="boton sec" id="segSig">Siguiente ▶</button></div>
+    <button class="boton" id="segGps">📍 Seguir con mi ubicación (GPS)</button>
+    <ol class="pasos" id="segLista">${SEG.r.pasos.map((p, k) => `<li data-k="${k}" style="cursor:pointer">${p.ico ? p.ico + ' ' : ''}${esc(p.t)}</li>`).join('')}</ol>`;
+  $('.panel').prepend(box); box.scrollIntoView({ block: 'start' });
+  $('#segCerrar').onclick = pararSeguir; $('#segAnt').onclick = () => irPaso(SEG.i - 1); $('#segSig').onclick = () => irPaso(SEG.i + 1);
+  $$('#segLista li').forEach(li => li.onclick = () => irPaso(+li.dataset.k));
+  $('#segGps').onclick = activarGps;
+}
+function irPaso(k, volar = true) {
+  const P = SEG.r.pasos; SEG.i = Math.max(0, Math.min(P.length - 1, k)); const p = P[SEG.i];
+  $('#segIco').textContent = p.ico || '➡️'; $('#segTxt').textContent = p.t; $('#segNum').textContent = `Paso ${SEG.i + 1} de ${P.length}`;
+  $$('#segLista li').forEach((li, j) => { li.style.fontWeight = j === SEG.i ? '700' : ''; li.style.color = j < SEG.i ? '#8aa596' : ''; });
+  if (volar && p.p && SEG.watch == null) map.flyTo({ center: [p.p[1], p.p[0]], zoom: 16.5, duration: 800 });
+}
+function activarGps() {
+  if (!navigator.geolocation) return aviso('Tu navegador no permite usar la ubicación.');
+  if (SEG.watch != null) { navigator.geolocation.clearWatch(SEG.watch); SEG.watch = null; $('#segGps').textContent = '📍 Seguir con mi ubicación (GPS)'; return; }
+  $('#segGps').textContent = '⏸ Dejar de seguir mi ubicación'; aviso('Siguiendo tu ubicación. En el computador puede ser poco exacta; en el celular funciona mejor con la app.', 5000);
+  SEG.watch = navigator.geolocation.watchPosition(pos => {
+    const yo = [pos.coords.latitude, pos.coords.longitude];
+    if (!SEG.mk) { const dv = el('div', { class: 'yo' }); SEG.mk = new maplibregl.Marker({ element: dv }).setLngLat([yo[1], yo[0]]).addTo(map); } else SEG.mk.setLngLat([yo[1], yo[0]]);
+    map.easeTo({ center: [yo[1], yo[0]], zoom: Math.max(map.getZoom(), 16), duration: 500 });
+    const P = SEG.r.pasos; let k = SEG.i;
+    while (k < P.length - 1 && P[k].p && dist(yo, P[k].p) < 35) k++;
+    if (k !== SEG.i) irPaso(k, false);
+    const sig = P[SEG.i]; if (sig.p) $('#segDist').textContent = `A ${km(dist(yo, sig.p))} de este paso`;
+    const bajar = P.slice(SEG.i).find(x => x.bajar); if (bajar && dist(yo, bajar.p) < 300 && !SEG.avisado) { SEG.avisado = true; aviso('🔔 ¡Prepárate para bajar! Tu parada está cerca.', 8000); }
+    if (dist(yo, P[P.length - 1].p) < 40) { aviso('🏁 ¡Llegaste a tu destino!', 6000); }
+  }, () => { aviso('No se pudo obtener tu ubicación. Puedes avanzar los pasos con los botones.'); activarGps(); }, { enableHighAccuracy: true, maximumAge: 4000, timeout: 20000 });
 }
 function verLinea(l) {
   irA('mapa'); setTimeout(() => { map.resize(); const P = pts(l); enMapa(() => { map.getSource('ruta').setData(vacio); map.getSource('caminar').setData(vacio); map.getSource('lineas').setData(fc([lineaGeo(P, { color: l.color })])); }); encuadrar(P);
-    const pj = ciudadInfo(S.ciudad)?.pasajes?.find(p => p.tipo === l.tipo);
-    $('#resultado').innerHTML = `<div class="tarjeta"><div style="display:flex;gap:12px;align-items:center"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(TIPOS[l.tipo]?.[0] || l.tipo)} ${esc(l.codigo)}</b><small>${esc(l.nombre)}</small></div></div>
+    const pj = pasajeDe(l), cn = ciudadInfo(l.ciudad)?.nombre || '';
+    const est = l.paradas || [];
+    $('#resultado').innerHTML = `<div class="tarjeta"><div style="display:flex;gap:12px;align-items:center"><span class="chip" style="background:${l.color}">${TIPOS[l.tipo]?.[1] || ''} ${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)} · ${esc(cn)}</b><small>${esc(l.nombre)}</small></div></div>
     ${l.opera ? `<p class="tenue">Opera: ${esc(l.opera)}</p>` : ''}${l.info ? `<p style="font-size:14px">${esc(l.info)}</p>` : ''}
-    ${l.paradas?.length ? `<p style="font-size:13px"><b>Estaciones:</b> ${l.paradas.map(p => esc(p[0])).join(' → ')}</p>` : ''}
-    <p class="tenue">Recorrido aproximado: ${km(largo(P, 0, P.length - 1))}${pj ? ` · Pasaje de referencia: ${pj.min === pj.max ? bs(pj.min) : bs(pj.min) + ' a ' + bs(pj.max)}${pj.fecha ? ' (' + esc(pj.fecha) + ')' : ''}` : ''}</p>
-    <button class="boton sec" onclick="location.hash='#/lineas'">Ver todas las líneas</button></div>`; }, 60);
+    ${est.length ? `<p style="font-size:13px;margin-bottom:4px"><b>Estaciones (${est.length}):</b></p><ol class="pasos" style="max-height:220px">${est.map((p, k) => `<li class="est" data-k="${k}" style="cursor:pointer"><span class="chip" style="background:${l.color};min-width:26px;height:22px">${k + 1}</span> ${esc(p[0])}</li>`).join('')}</ol>` : ''}
+    <p class="tenue">Recorrido aproximado: ${km(largo(P, 0, P.length - 1))}${pj ? ` · Pasaje de referencia: ${pj[0] === pj[1] ? bs(pj[0]) : bs(pj[0]) + ' a ' + bs(pj[1])}` : ''}${l.tipo === 'TELEFERICO' ? ' · Trasbordo entre líneas de teleférico: Bs 2' : ''}</p>
+    <button class="boton" id="btnSeguirLinea">▶ Seguir el recorrido</button> <button class="boton sec" onclick="location.hash='#/lineas'" style="margin-top:8px;width:100%">Ver todas las líneas</button></div>`;
+    $$('#resultado .est').forEach(li => li.onclick = () => { const p = est[+li.dataset.k]; map.flyTo({ center: [p[2], p[1]], zoom: 16 }); });
+    $('#btnSeguirLinea').onclick = () => {
+      const pasos = est.length ? est.map((p, k) => ({ t: k === 0 ? `Sube en la estación ${p[0]}.` : k === est.length - 1 ? `Última estación: ${p[0]}.` : `Estación ${p[0]}.`, p: [p[1], p[2]], ico: TIPOS[l.tipo]?.[1], bajar: k === est.length - 1 }))
+        : P.filter((_, k) => k % Math.max(1, Math.floor(P.length / 25)) === 0).concat([P[P.length - 1]]).map((p, k, A) => ({ t: k === 0 ? `Inicio del recorrido del ${tipoNombre(l.tipo)} ${l.codigo}.` : k === A.length - 1 ? 'Fin del recorrido.' : `Tramo ${k} del recorrido.`, p, ico: TIPOS[l.tipo]?.[1] }));
+      seguir({ pasos, coords: P, titulo: `${tipoNombre(l.tipo)} ${l.codigo} · ${l.nombre}` });
+    };
+  }, 60);
 }
 
 /* ------------------------------------------------------------------ páginas */
+let filtroTipo = '';
 async function pagLineas() {
   const h = $('#lineasHoja'); const c = await cargarCiudad(S.ciudad); const ci = ciudadInfo(S.ciudad);
-  h.innerHTML = `<h1>Líneas de transporte</h1><p class="sub">Micros, minibuses, trufis, buses y teleférico. Haz clic en una línea para ver su recorrido en el mapa.</p>
-    <div class="barraFiltro"><select id="lCiudad"></select><input class="filtro" id="lFiltro" type="search" placeholder="Busca por número, color, calle o barrio…"></div><div id="lLista"></div>`;
+  const tipos = [...new Set(c.lineas.map(l => l.inter ? 'INTER' : l.tipo))];
+  if (filtroTipo && !tipos.includes(filtroTipo)) filtroTipo = '';
+  h.innerHTML = `<h1>Líneas de transporte</h1><p class="sub">Micros, minibuses, trufis, buses, teleférico y tren. Haz clic en una línea para ver su recorrido y seguirlo en el mapa.</p>
+    <div class="barraFiltro"><select id="lCiudad"></select><input class="filtro" id="lFiltro" type="search" placeholder="Busca por número, color, estación, calle o barrio…"></div>
+    <div class="chips" id="lTipos"><button data-t="" class="${filtroTipo ? '' : 'on'}">Todas (${c.lineas.length})</button>${['TELEFERICO', 'TREN', 'BUS', 'MICRO', 'MINIBUS', 'TRUFI', 'INTER'].filter(t => tipos.includes(t)).map(t => `<button data-t="${t}" class="${filtroTipo === t ? 'on' : ''}">${t === 'INTER' ? '🛣️ Intermunicipales' : TIPOS[t][1] + ' ' + TIPOS[t][0]} (${c.lineas.filter(l => (l.inter ? 'INTER' : l.tipo) === t).length})</button>`).join('')}</div>
+    <div id="lLista"></div>`;
   selectorCiudad($('#lCiudad'), S.ciudad, async id => { await ponerCiudad(id, false); pagLineas(); });
+  $$('#lTipos button').forEach(b => b.onclick = () => { filtroTipo = b.dataset.t; $$('#lTipos button').forEach(x => x.classList.toggle('on', x === b)); pintar(); });
   const pintar = () => {
     const q = norm($('#lFiltro').value), grupos = {};
-    for (const l of c.lineas) { if (q && !norm(`${l.codigo} ${l.nombre} ${l.opera || ''} ${l.info || ''}`).includes(q)) continue; (grupos[l.inter ? 'INTER' : l.tipo] ||= []).push(l); }
-    const orden = ['TELEFERICO', 'MICRO', 'MINIBUS', 'TRUFI', 'BUS', 'TREN', 'INTER'];
+    for (const l of c.lineas) { const g = l.inter ? 'INTER' : l.tipo; if (filtroTipo && g !== filtroTipo) continue; if (q && !norm(`${l.codigo} ${l.nombre} ${l.opera || ''} ${l.info || ''} ${tipoNombre(l.tipo)} ${(l.paradas || []).map(p => p[0]).join(' ')}`).includes(q)) continue; (grupos[g] ||= []).push(l); }
+    const orden = ['TELEFERICO', 'TREN', 'BUS', 'MICRO', 'MINIBUS', 'TRUFI', 'INTER'];
     const ks = Object.keys(grupos).sort((a, b) => orden.indexOf(a) - orden.indexOf(b));
     $('#lLista').innerHTML = ks.length ? ks.map(k => `<div class="grupo"><h2>${k === 'INTER' ? '🛣️ Intermunicipales' : (TIPOS[k]?.[1] || '') + ' ' + (TIPOS[k]?.[0] || k)} <span class="cuenta">${grupos[k].length}</span></h2>
       <div class="rejilla">${tarjetasLineas(grupos[k])}</div></div>`).join('')
-      : `<div class="nota">${c.lineas.length ? 'No hay líneas con ese nombre.' : `Todavía no tenemos recorridos de transporte en ${esc(ci.nombre)}. Puedes ver sus terminales y pasajes de referencia.`}</div>`;
+      : `<div class="nota">${c.lineas.length ? 'No hay líneas con ese nombre.' : `Todavía no tenemos recorridos de transporte en ${esc(ci.nombre)}. Puedes ver sus terminales y pasajes de referencia en «Transporte y pasajes».`}</div>`;
     $$('#lLista [data-id]').forEach(e => e.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); verLinea(c.lineas.find(l => l.id === e.dataset.id)); });
   };
   $('#lFiltro').oninput = pintar; pintar();
@@ -260,24 +406,48 @@ function tarjetasLineas(L) {
     else out.push({ l, sentidos: null });
   }
   return out.map(({ l, sentidos }) => sentidos
-    ? `<div class="linea tarjeta" data-id="${esc(sentidos[0].id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(TIPOS[l.tipo]?.[0] || 'Línea')} ${esc(l.codigo)}</b><small>${sentidos.sort((a, b) => a.nombre === 'Ida' ? -1 : 1).map(s => `<a href="#" data-id="${esc(s.id)}">${esc(s.nombre)}</a>`).join(' · ')}</small></div></div>`
-    : `<div class="linea tarjeta" data-id="${esc(l.id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(l.nombre)}</b><small>${esc(l.opera || TIPOS[l.tipo]?.[0] || '')}</small></div></div>`).join('');
+    ? `<div class="linea tarjeta" data-id="${esc(sentidos[0].id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)}</b><small>${sentidos.sort((a, b) => a.nombre === 'Ida' ? -1 : 1).map(s => `<a href="#" data-id="${esc(s.id)}">${esc(s.nombre)}</a>`).join(' · ')}</small></div></div>`
+    : `<div class="linea tarjeta" data-id="${esc(l.id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(l.nombre)}</b><small>${esc(l.opera || tipoNombre(l.tipo))}${l.paradas?.length ? ` · ${l.paradas.length} estaciones` : ''}</small></div></div>`).join('');
 }
+const FORMAS = [
+  ['MICRO', '🚌', 'Micro', 'Bus urbano mediano con número y color de línea. Es el transporte más usado en Santa Cruz, Cochabamba, Tarija, Trinidad y otras ciudades.'],
+  ['MINIBUS', '🚐', 'Minibús', 'Vehículo de unos 14 pasajeros. Muy común en La Paz, El Alto, Oruro, Cochabamba, Sucre y Potosí. Para donde le hagas señas.'],
+  ['TRUFI', '🚙', 'Trufi', 'Auto o vagoneta con ruta fija y pasaje fijo. Común en Cochabamba, Santa Cruz, Tarija y para ir a los pueblos cercanos.'],
+  ['BUS', '🚍', 'Bus urbano', 'Buses grandes de ruta fija, como PumaKatari en La Paz y los buses municipales de otras ciudades.'],
+  ['TELEFERICO', '🚡', 'Teleférico', 'Mi Teleférico une La Paz y El Alto con 10 líneas de colores. Trasbordo entre líneas: Bs 2.'],
+  ['TREN', '🚆', 'Tren', 'Mi Tren en Cochabamba (líneas Verde, Roja y Amarilla) y trenes entre ciudades en el oriente y el occidente.'],
+  ['TAXI', '🚕', 'Taxi y radiotaxi', 'En toda Bolivia. No usan taxímetro: el precio se acuerda antes de subir. El radiotaxi se pide por teléfono o aplicación.'],
+  ['MOTOTAXI', '🛵', 'Mototaxi', 'Moto con chofer, común en el oriente y la Amazonía (Trinidad, Riberalta, Cobija, Guayaramerín y pueblos). Pide casco.'],
+  ['INTER', '🚌', 'Bus interdepartamental', 'Une las ciudades y pueblos desde las terminales de buses. Compra el pasaje en la terminal.'],
+  ['AVION', '✈️', 'Avión', 'Vuelos nacionales entre los aeropuertos de las capitales y de varias ciudades intermedias.'],
+  ['LANCHA', '⛴️', 'Lancha y barco', 'Cruce del estrecho de Tiquina y paseos a la Isla del Sol en el lago Titicaca; barcos y lanchas por los ríos del Beni y Pando.'],
+  ['BICI', '🚲', 'Bicicleta y a pie', 'En el mapa puedes calcular rutas en bicicleta o caminando.'],
+];
 async function pagTerminales() {
   const h = $('#terminalesHoja'); const ci = ciudadInfo(S.ciudad);
-  h.innerHTML = `<h1>Terminales y pasajes</h1><p class="sub">Pasajes de referencia del transporte urbano y ${S.bo.terminales.length} terminales, paradas interprovinciales, aeropuertos y estaciones de toda Bolivia.</p>
-    <div class="barraFiltro"><select id="tCiudad"></select></div><h2>Pasajes de referencia en ${esc(ci.nombre)}</h2>
-    <div class="pasajes">${(ci.pasajes || []).map(p => `<div class="pasaje"><div class="tipo">${TIPOS[p.tipo]?.[1] || ''} ${esc((TIPOS[p.tipo]?.[0] || p.tipo).toUpperCase())}</div><b>${p.min === p.max ? bs(p.min) : bs(p.min) + ' – ' + bs(p.max)}</b><div class="tenue">Dato de ${esc(p.fecha || '')}</div>${p.nota ? `<p style="font-size:13px;margin:8px 0 0">${esc(p.nota)}</p>` : ''}</div>`).join('') || '<p>Sin datos de pasajes.</p>'}</div>
-    <div class="nota">⚠️ Los pasajes son <b>de referencia</b>: no son oficiales y pueden haber cambiado. Confirma siempre con el chofer o la empresa.</div>
-    <h2>Terminales, paradas y aeropuertos</h2><div class="barraFiltro"><input class="filtro" id="tFiltro" type="search" placeholder="Busca por nombre, ciudad o pueblo…"><select id="tTipo"><option value="">Todos los tipos</option>${Object.entries(TERM).map(([k, v]) => `<option value="${k}">${v[1]} ${v[0]}</option>`).join('')}</select></div>
+  if (!S.todasListas) await cargarTodas();
+  const cuenta = t => Object.values(S.ciudades).map(p => p.listo).filter(Boolean).reduce((s, c) => s + c.lineas.filter(l => (t === 'INTER' ? l.inter : l.tipo === t && !l.inter)).length, 0);
+  const term = k => S.bo.terminales.filter(t => t[1] === k).length;
+  const dato = { INTER: `${term('TERMINAL') + term('PARADA')} terminales y paradas`, AVION: `${term('AEROPUERTO')} aeropuertos`, TREN: `${cuenta('TREN')} recorridos · ${term('TREN')} estaciones`, TELEFERICO: `${cuenta('TELEFERICO')} recorridos · ${term('TELEFERICO')} estaciones` };
+  h.innerHTML = `<h1>Transporte y pasajes</h1><p class="sub">Todas las formas de moverse en Bolivia, los pasajes de referencia y ${S.bo.terminales.length} terminales, paradas, aeropuertos y estaciones.</p>
+    <h2>Formas de transporte en Bolivia</h2><div class="formas">${FORMAS.map(f => { const n = ['MICRO', 'MINIBUS', 'TRUFI', 'BUS'].includes(f[0]) ? `${cuenta(f[0])} recorridos` : dato[f[0]] || ''; const ir = ['MICRO', 'MINIBUS', 'TRUFI', 'BUS', 'TELEFERICO', 'TREN', 'INTER'].includes(f[0]);
+      return `<div class="forma"><div class="fIco">${f[1]}</div><div><b>${f[2]}</b><p>${f[3]}</p>${n ? `<small class="tenue">${n}</small>` : ''}${ir ? ` <a href="#" class="verTipo" data-t="${f[0]}">Ver líneas</a>` : ''}</div></div>`; }).join('')}</div>
+    <div class="barraFiltro" style="margin-top:26px"><select id="tCiudad"></select></div><h2>Pasajes de referencia en ${esc(ci.nombre)}</h2>
+    <div class="pasajes">${(ci.pasajes || []).map(p => `<div class="pasaje"><div class="tipo">${TIPOS[p.tipo]?.[1] || ''} ${esc(tipoNombre(p.tipo).toUpperCase())}</div><b>${p.min === p.max ? bs(p.min) : bs(p.min) + ' – ' + bs(p.max)}</b><div class="tenue">Dato de ${esc(p.fecha || '')}</div>${p.nota ? `<p style="font-size:13px;margin:8px 0 0">${esc(p.nota)}</p>` : ''}</div>`).join('') || '<p>Todavía no tenemos pasajes de referencia para esta ciudad.</p>'}</div>
+    <div class="nota">⚠️ Los pasajes son <b>de referencia</b>: no son oficiales y pueden haber cambiado. El taxi, el mototaxi y los pasajes entre ciudades no tienen tarifa fija: confirma siempre el precio antes de subir.</div>
+    <h2>Terminales, paradas, aeropuertos y estaciones</h2><div class="barraFiltro"><input class="filtro" id="tFiltro" type="search" placeholder="Busca por nombre, ciudad o pueblo…"><select id="tTipo"><option value="">Todos los tipos</option>${Object.entries(TERM).map(([k, v]) => `<option value="${k}">${v[1]} ${v[0]}</option>`).join('')}</select></div>
     <table class="tabla"><thead><tr><th>Lugar</th><th>Tipo</th><th>Ubicación</th><th></th></tr></thead><tbody id="tLista"></tbody></table>`;
   selectorCiudad($('#tCiudad'), S.ciudad, async id => { await ponerCiudad(id, false); pagTerminales(); });
+  $$('.verTipo', h).forEach(a => a.onclick = e => { e.preventDefault(); filtroTipo = a.dataset.t; const t = a.dataset.t;
+    const conLineas = S.bo.ciudades.find(c => S.ciudades[c.id]?.listo?.lineas.some(l => (t === 'INTER' ? l.inter : l.tipo === t)) && c.id === S.ciudad) || S.bo.ciudades.find(c => S.ciudades[c.id]?.listo?.lineas.some(l => (t === 'INTER' ? l.inter : l.tipo === t)));
+    if (conLineas && conLineas.id !== S.ciudad) ponerCiudad(conLineas.id, false).then(() => irA('lineas')); else irA('lineas'); });
   const pintar = () => { const q = norm($('#tFiltro').value), t = $('#tTipo').value;
     const L = S.bo.terminales.filter(x => (!t || x[1] === t) && (!q || norm(x[0] + ' ' + x[4]).includes(q)));
-    $('#tLista').innerHTML = L.map((x, i) => `<tr><td><b>${esc(x[0])}</b></td><td>${TERM[x[1]]?.[1] || ''} ${esc(TERM[x[1]]?.[0] || x[1])}</td><td>${esc(x[4] || '')}</td><td><button class="btnMapa" data-i="${S.bo.terminales.indexOf(x)}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="4">No hay resultados.</td></tr>';
+    $('#tLista').innerHTML = L.map(x => `<tr><td><b>${esc(x[0])}</b></td><td>${TERM[x[1]]?.[1] || ''} ${esc(TERM[x[1]]?.[0] || x[1])}</td><td>${esc(x[4] || '')}</td><td><button class="btnMapa" data-i="${S.bo.terminales.indexOf(x)}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="4">No hay resultados.</td></tr>';
     $$('#tLista .btnMapa').forEach(b => b.onclick = () => { const x = S.bo.terminales[+b.dataset.i]; verEnMapa([x[2], x[3]], x[0], x[4]); }); };
   $('#tFiltro').oninput = pintar; $('#tTipo').onchange = pintar; pintar();
 }
+
 async function pagLugares() {
   const h = $('#lugaresHoja'); const c = await cargarCiudad(S.ciudad); const ci = ciudadInfo(S.ciudad); const L = c.lugares || [];
   const cats = [...new Set(L.map(x => x[1]))].sort();
@@ -381,7 +551,7 @@ function pagInfo() {
     $('#ciudad').innerHTML = bo.ciudades.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('');
     $('#ciudad').onchange = () => ponerCiudad($('#ciudad').value);
     await ponerCiudad(ini, !location.hash || location.hash.startsWith('#/mapa'));
-    ruta();
+    ruta(); cargarTodas();
   } catch (e) { console.error(e); aviso('No se pudieron cargar los datos. Revisa tu conexión y recarga la página.', 8000); }
 })();
 })();
