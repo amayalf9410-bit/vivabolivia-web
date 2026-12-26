@@ -177,3 +177,37 @@ select,input[type=search],.filtro{font:inherit;font-size:14px;border:1.5px solid
 .seguir .segBtns{display:flex;gap:8px;align-items:center;justify-content:space-between}.seguir .segBtns .boton{padding:9px 12px;font-size:13px}
 .seguir .pasos{max-height:200px}.seguir .pasos li{border-color:rgba(255,255,255,.12);color:#e4f2ea}
 .yo{width:20px;height:20px;border-radius:50%;background:#1E88E5;border:4px solid #fff;box-shadow:0 0 0 6px rgba(30,136,229,.3)}
+
+.cifras{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin:8px 0 24px}
+.cifra{background:#fff;border-radius:16px;padding:16px;border-top:5px solid var(--c,var(--verde));box-shadow:var(--sombra);display:flex;flex-direction:column}
+.cifra span{font-size:26px}.cifra b{font-size:30px;color:var(--texto);line-height:1.1;margin-top:4px}.cifra small{color:var(--tenue);font-size:13px}
+.deptosGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:10px}
+.deptoCard{display:flex;gap:14px;align-items:center;background:#fff;border-radius:18px;padding:16px 18px;text-decoration:none;color:var(--texto);border-left:8px solid var(--c);box-shadow:var(--sombra);transition:transform .15s}
+.deptoCard:hover{transform:translateY(-3px)}.deptoCard b{font-size:20px;display:block}.deptoCard small{color:var(--tenue)}
+.dcIco{font-size:38px}.dcDatos{font-size:12px;color:var(--verde2);margin-top:4px;font-weight:600}
+.cabDepto{display:flex;gap:18px;align-items:center;background:linear-gradient(120deg,var(--c),#0F2119);color:#fff;border-radius:22px;padding:26px 30px;margin:10px 0 14px}
+.cabDepto h1{color:#fff;font-size:40px}.cabDepto p{margin:4px 0 0;opacity:.92}.cdIco{font-size:56px}
+.volverV{display:inline-block;text-decoration:none;font-weight:600;margin-bottom:6px}
+.indice{position:sticky;top:0;z-index:4;background:#F4FAF6;display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--borde);margin-bottom:10px}
+.indice a{text-decoration:none;font-size:13px;font-weight:600;background:#fff;border:1.5px solid var(--borde);border-radius:999px;padding:6px 13px;color:var(--tenue)}
+.indice a:hover{background:var(--verde);color:#fff;border-color:var(--verde)}
+section[id^="a-"]{scroll-margin-top:60px}
+.miniMapa{height:480px;border-radius:18px;overflow:hidden;box-shadow:var(--sombra)}
+.etnias{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.etnia{background:#fff;border-radius:14px;padding:14px 16px;border-top:4px solid var(--verde);box-shadow:var(--sombra)}
+.etnia b{display:block;font-size:16px}.etnia small{color:var(--verde2);font-weight:600}.etnia p{font-size:13px;line-height:1.55;margin:6px 0}
+.dosCol{display:grid;grid-template-columns:1fr 1fr;gap:20px}.dosCol h3{margin:0 0 10px}
+.saber{background:#fff;border:1.5px solid var(--borde);border-radius:14px;padding:12px 14px;margin-bottom:8px}.saber b{display:block}.saber small{color:var(--verde2);font-weight:600}.saber p{margin:4px 0 0;font-size:13px;color:var(--tenue);line-height:1.5}
+.histLink{display:flex;justify-content:space-between;align-items:center;color:#fff;text-decoration:none;border-radius:18px;padding:30px;background-size:cover;background-position:center;font-family:Lora,serif}
+.histLink b{font-size:24px}.histLink span{font-size:16px}
+@media (max-width:1100px){.deptosGrid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:820px){.deptosGrid,.dosCol{grid-template-columns:1fr}}
+#menu{gap:2px}#menu a{padding:8px 10px;font-size:13.5px}
+@media (max-width:1480px){.play{display:none}}
+
+.ubic{background:linear-gradient(135deg,#EAF7EF,#fff);border:1.5px solid var(--borde);border-radius:16px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ubicCab{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px}.ubicCab b{font-size:14px}
+.mini.ancho{width:auto;padding:0 12px;font:inherit;font-size:13px;font-weight:600;background:var(--verde);color:#fff}
+.uResumen{grid-column:1/-1;font-size:13px;line-height:1.5}.uResumen:empty{display:none}
+.ubic select{font-size:13px;padding:8px 10px;min-width:0}.ubic select:disabled{opacity:.55}
+.mini.ancho{white-space:nowrap;height:32px}
