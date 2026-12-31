@@ -25,7 +25,8 @@ const S = { bo: null, ciudad: null, ciudades: {}, pueblos: [], indice: [], orige
 /* ------------------------------------------------------------------ colores
    Igual que en la app (domain/Tablero.kt): el color es el que dice el tablero. Teleférico y tren conservan su tono. */
 const COLORES = [['roj', '#C62828'], ['azul', '#1565C0'], ['celeste', '#0288D1'], ['verde', '#2E7D32'], ['lechuga', '#558B2F'], ['amarill', '#F9A825'], ['naranja', '#EF6C00'], ['blanc', '#90A4AE'], ['platead', '#78909C'], ['plom', '#78909C'], ['gris', '#78909C'], ['negr', '#212121'], ['morad', '#7B1FA2'], ['lila', '#9575CD'], ['violeta', '#7B1FA2'], ['rosad', '#D81B60'], ['fucsia', '#C2185B'], ['guind', '#880E4F'], ['cafe', '#6D4C41'], ['marron', '#6D4C41'], ['turquesa', '#00838F'], ['dorad', '#B8860B']];
-const SIN_COLOR = ['#6A1B9A', '#6D4C41', '#00796B', '#AD1457'];
+const SIN_COLOR = ['#6A1B9A', '#6D4C41', '#546E7A', '#AD1457'];
+const neutro = l => SIN_COLOR[[...String(l.codigo)].reduce((s, x) => s + x.charCodeAt(0), 0) % 3]; // "93" en verde parecería "93 Verde"
 const colorTablero = l => { if (l.tipo === 'TELEFERICO' || l.tipo === 'TREN') return l.color; for (const p of norm(l.codigo).split(/[^a-z]+/)) { const c = COLORES.find(([r]) => p.startsWith(r) && p.length <= r.length + 2); if (c) return c[1]; } return null; };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const tinta = h => { const [r, g, b] = rgb(h); return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#1B1B1B' : '#fff'; }; // sobre amarillo, letra oscura
@@ -33,7 +34,7 @@ const tinta = h => { const [r, g, b] = rgb(h); return (r * 299 + g * 587 + b * 1
 function coloresViaje(ls) {
   const propio = ls.map(colorTablero), usados = propio.filter(Boolean), r = [];
   const lejos = (a, b) => { const x = rgb(a), y = rgb(b); return x.reduce((s, v, i) => s + Math.abs(v - y[i]), 0) >= 90; };
-  propio.forEach((p, i) => { let x = p; if (!x) { x = SIN_COLOR.find(s => usados.every(u => lejos(u, s))) || SIN_COLOR[i % 4]; usados.push(x); }
+  propio.forEach((p, i) => { let x = p; if (!x) { x = [neutro(ls[i]), ...SIN_COLOR].find(s => usados.every(u => lejos(u, s))) || SIN_COLOR[i % 4]; usados.push(x); }
     r.push(r[i - 1] === x ? '#' + rgb(x).map(v => Math.trunc(v * .6).toString(16).padStart(2, '0')).join('') : x); });
   return r;
 }
@@ -100,7 +101,7 @@ window.addEventListener('hashchange', ruta);
 
 /* ------------------------------------------------------------------ datos */
 async function cargarCiudad(id) {
-  if (!S.ciudades[id]) { const pr = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; l.ciudad = id; l.color = colorTablero(l) || l.color; }); pr.listo = d; return d; }); S.ciudades[id] = pr; }
+  if (!S.ciudades[id]) { const pr = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; l.ciudad = id; l.color = colorTablero(l) || (l.tipo === 'MICRO' ? neutro(l) : l.color); }); pr.listo = d; return d; }); S.ciudades[id] = pr; }
   return S.ciudades[id];
 }
 const pts = l => l.pts || (l.pts = decode(l.trazo));
