@@ -181,7 +181,7 @@ let campoActivo = null, selIdx = -1, ultimas = [];
 function buscarLocal(q) {
   const w = norm(q).split(' ').filter(Boolean); if (!w.length) return [];
   const r = []; for (const x of S.indice) { if (w.every(p => x.k.includes(p))) { const ini = x.k.startsWith(w[0]) ? 2 : 0; r.push([x, ini + x.peso]); if (r.length > 400) break; } }
-  const we = w.filter(p => !['y', 'esq', 'esquina', 'con'].includes(p)), fr = w.join(' '); let nl = 0;
+  const we = w.filter(p => !['y', 'e', 'esq', 'esquina', 'con'].includes(p)), fr = w.join(' '); let nl = 0;
   for (const x of cercaLug) { const u = x.esq ? we : w; if (!u.length || (x.esq && u.length < 2) || !u.every(p => x.k.includes(p))) continue; const m = norm(x.n); r.push([x, x.peso + (x.esq && we.length < w.length ? 6 : 0) + (m.startsWith(fr) ? 3 : m.includes(fr) ? 1.5 : 0)]); if (++nl > 1500) break; }
   const cb = centroBusqueda(); r.forEach(x => { if (x[0].lat != null && dist(cb, [x[0].lat, x[0].lng]) < 60000) x[1] += 1.5; });
   return r.sort((a, b) => b[1] - a[1] || a[0].n.length - b[0].n.length).slice(0, 8).map(a => a[0]);
