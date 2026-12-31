@@ -1,5 +1,5 @@
 /* Viva Bolivia: Rutas GPS — versión web (para computador).
-   Datos: los mismos de la app (OpenStreetMap ODbL, Guía Urbana GAMSC, Mi Teleférico, etc.).
+   Datos: los mismos de la app (OpenStreetMap ODbL, Overture Maps, Mi Teleférico, etc.).
    Servicios externos: OpenFreeMap (mapa), Photon (búsqueda de direcciones), Valhalla de FOSSGIS (rutas en auto, moto y a pie). */
 (() => {
 'use strict';
@@ -38,6 +38,7 @@ map.on('load', () => {
   map.addLayer({ id: 'ruta-borde', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00502a', 'line-width': 10 } });
   map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['coalesce', ['get', 'color'], '#00C060'], 'line-width': 6 } });
   map.addLayer({ id: 'caminar', type: 'line', source: 'caminar', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#3F5A4B', 'line-width': 4, 'line-dasharray': [1, 1.6] } });
+  capaLugares();
   S.mapaListo = true; S.colaMapa.splice(0).forEach(f => f());
 });
 const enMapa = f => S.mapaListo ? f() : S.colaMapa.push(f);
@@ -81,6 +82,21 @@ async function cargarCiudad(id) {
   return S.ciudades[id];
 }
 const pts = l => l.pts || (l.pts = decode(l.trazo));
+/* El mismo recorrido con un punto cada 25 m (solo en memoria): así se encuentra la línea aunque pase en medio de una avenida recta. */
+const fino = l => l.fino || (l.fino = pts(l).reduce((o, p) => {
+  const a = o[o.length - 1]; if (a) { const n = Math.ceil(dist(a, p) / 25); for (let k = 1; k < n; k++) o.push([a[0] + (p[0] - a[0]) * k / n, a[1] + (p[1] - a[1]) * k / n]); }
+  o.push(p); return o;
+}, []));
+/* Donde dos líneas pasan más cerca: primero a saltos de 200 m y luego afinando cada 25 m. [metros, punto de P, punto de Q] */
+function cruce(P, desde, Q, hasta) {
+  const C = 0.0055, celdas = new Map(), pares = [];
+  for (let j = 0; j < hasta; j += 8) { const k = Math.floor(Q[j][0] / C) + ',' + Math.floor(Q[j][1] / C); if (!celdas.has(k)) celdas.set(k, []); celdas.get(k).push(j); }
+  for (let i = desde + 1; i < P.length; i += 8) { const x = Math.floor(P[i][0] / C), y = Math.floor(P[i][1] / C);
+    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const j of celdas.get((x + a) + ',' + (y + b)) || []) { const d = dist(P[i], Q[j]); if (d < 600) pares.push([d, i, j]); } }
+  let best = [Infinity, 0, 0]; pares.sort((a, b) => a[0] - b[0]);
+  for (const [, i0, j0] of pares.slice(0, 4)) for (let i = Math.max(desde + 1, i0 - 8); i <= Math.min(P.length - 1, i0 + 8); i++) for (let j = Math.max(0, j0 - 8); j < Math.min(hasta, j0 + 9); j++) { const d = dist(P[i], Q[j]); if (d < best[0]) best = [d, i, j]; }
+  return best;
+}
 function ciudadInfo(id) { return S.bo.ciudades.find(c => c.id === id); }
 const DEPTO = { santacruz: 'Santa Cruz', cochabamba: 'Cochabamba', lapaz: 'La Paz', oruro: 'Oruro', sucre: 'Chuquisaca', potosi: 'Potosí', tarija: 'Tarija', trinidad: 'Beni', cobija: 'Pando' };
 const ETIQ = { santacruz: 'Santa Cruz · Santa Cruz de la Sierra', lapaz: 'La Paz · La Paz y El Alto', sucre: 'Chuquisaca · Sucre', trinidad: 'Beni · Trinidad', cobija: 'Pando · Cobija' };
@@ -116,11 +132,57 @@ function armarIndice() {
   it.forEach(x => x.k = norm(x.n + ' ' + (x.extra || '') + ' ' + (x.linea ? x.d : ''))); S.indice = it;
 }
 
+/* ------------------------------------------------------------------ lugares y esquinas de toda Bolivia */
+/* Van en cuadros pequeños (data/lug): solo se baja la zona que se mira o donde se busca.
+   Lugar: [nombre, categoría, tipo, lat, lng, por confirmar, dirección, teléfono, detalle] · Esquina: [calle, calle, zona, lat, lng] */
+const CL = [['Mercado', '🧺'], ['Centro comercial', '🏬'], ['Supermercado', '🛒'], ['Restaurante', '🍽️'], ['Pizzería', '🍕'], ['Cafetería', '☕'], ['Comida rápida', '🍔'], ['Deporte', '⚽'], ['Empresa', '💼'], ['Tienda', '🛍️'], ['Banco', '🏦'], ['Farmacia', '💊'], ['Salud', '🏥'], ['Educación', '🎓'], ['Hotel', '🛏️'], ['Transporte', '🚌'], ['Plaza o parque', '🌳'], ['Iglesia', '⛪'], ['Gasolinera', '⛽'], ['Policía', '👮'], ['Oficina pública', '🏛️'], ['Turismo', '🏞️'], ['Cultura', '🎭'], ['Otro', '📍']];
+const CUADROS = new Map(); let pLug = null;
+const indiceLug = () => pLug ||= getJSON('data/lug/indice.json').catch(e => { pLug = null; throw e; });
+const detalleLug = (l, T) => [T.tipos[l[2]] || CL[l[1]][0], l[6], l[5] ? 'por confirmar' : ''].filter(Boolean).join(' · ');
+async function cuadros(clase, s, w, n, e) {
+  const T = await indiceLug(), a = [s, w, n, e].map(v => v * 1e5), F = T[clase].filter(t => t[1] <= a[2] && t[3] >= a[0] && t[2] <= a[3] && t[4] >= a[1]).map(t => t[0]);
+  await Promise.all(F.map(async f => { if (!CUADROS.has(f)) { const d = await getJSON(`data/lug/${f}.json`); CUADROS.set(f, d); } }));
+  return F;
+}
+function capaLugares() {
+  CL.forEach((k, i) => { const v = document.createElement('canvas'); v.width = v.height = 52; const g = v.getContext('2d'); g.beginPath(); g.arc(26, 26, 23, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#009A4E'; g.stroke(); g.font = '26px "Segoe UI Emoji","Noto Color Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(k[1], 26, 28); map.addImage('lug' + i, g.getImageData(0, 0, 52, 52), { pixelRatio: 2 }); });
+  map.addSource('lugares', { type: 'geojson', data: vacio });
+  map.addLayer({ id: 'lugares', type: 'symbol', source: 'lugares', minzoom: 13.5, layout: { 'icon-image': ['concat', 'lug', ['get', 'c']], 'icon-size': .92, 'icon-padding': 4, 'symbol-sort-key': ['get', 'o'], 'text-field': ['step', ['zoom'], '', 15.5, ['get', 'n']], 'text-font': ['Noto Sans Regular'], 'text-size': 11.5, 'text-offset': [0, 1.25], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true }, paint: { 'text-color': '#12352a', 'text-halo-color': '#fff', 'text-halo-width': 1.4 } });
+  map.on('moveend', pintarLugares); map.on('mouseenter', 'lugares', () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', 'lugares', () => map.getCanvas().style.cursor = '');
+  pintarLugares();
+}
+let turnoLug = 0, pintados = '';
+async function pintarLugares() {
+  const turno = ++turnoLug; if (map.getZoom() < 13.3) { if (pintados) { pintados = ''; map.getSource('lugares').setData(vacio); } return; }
+  try {
+    const b = map.getBounds(), T = await indiceLug(), F = await cuadros('lug', b.getSouth(), b.getWest(), b.getNorth(), b.getEast()); if (turno !== turnoLug) return;
+    const s = F.join(); if (s === pintados) return; pintados = s;
+    const L = []; for (const f of F) CUADROS.get(f).forEach((l, i) => L.push({ type: 'Feature', properties: { f, i, n: l[0], c: l[1], o: (l[5] ? 1e4 : 0) + i }, geometry: { type: 'Point', coordinates: [l[4] / 1e5, l[3] / 1e5] } }));
+    map.getSource('lugares').setData(fc(L));
+    map.getStyle().layers.forEach(y => { if (/^poi/.test(y.id)) map.setLayoutProperty(y.id, 'visibility', 'none'); }); // los del mapa base saldrían repetidos
+  } catch (e) { console.error(e); }
+}
+async function fichaLugar(l) {
+  const T = await indiceLug(), ll = [l[3] / 1e5, l[4] / 1e5]; if (mkLugar) mkLugar.remove();
+  mkLugar = marcador('#FFC20E', ll, `<b>${esc(l[0])}</b><br><small>${CL[l[1]][1]} ${esc(detalleLug(l, T))}</small>${l[7] ? `<br><small>📞 ${esc(l[7])}</small>` : ''}${l[8] ? `<br><small>${esc(l[8])}</small>` : ''}<br><a href="#" class="irAqui">Cómo llegar aquí</a>`); mkLugar.togglePopup();
+}
+/* Para buscar: los lugares y esquinas a unos 17 km a la redonda de donde se está. */
+let cercaLug = [], claveLug = '';
+async function cargarCerca() {
+  const [la, lo] = centroBusqueda(), k = la.toFixed(2) + ',' + lo.toFixed(2); if (k === claveLug) return false;
+  const z = [la - .15, lo - .16, la + .15, lo + .16], [T, F, E] = await Promise.all([indiceLug(), cuadros('lug', ...z), cuadros('esq', ...z)]);
+  const L = []; for (const f of F) for (const l of CUADROS.get(f)) L.push({ n: l[0], d: detalleLug(l, T), lat: l[3] / 1e5, lng: l[4] / 1e5, ico: CL[l[1]][1], peso: l[5] ? 1 : 2, k: norm(l[0] + ' ' + (T.tipos[l[2]] || CL[l[1]][0]) + ' ' + (l[6] || '')) });
+  for (const f of E) for (const l of CUADROS.get(f)) L.push({ n: `${l[0]} esq. ${l[1]}`, d: 'Esquina' + (l[2] ? ' · ' + l[2] : ''), lat: l[3] / 1e5, lng: l[4] / 1e5, ico: '✚', peso: 1.5, k: norm(l[0] + ' ' + l[1]), esq: 1 });
+  cercaLug = L; claveLug = k; return true;
+}
+
 /* ------------------------------------------------------------------ buscador */
 let campoActivo = null, selIdx = -1, ultimas = [];
 function buscarLocal(q) {
   const w = norm(q).split(' ').filter(Boolean); if (!w.length) return [];
   const r = []; for (const x of S.indice) { if (w.every(p => x.k.includes(p))) { const ini = x.k.startsWith(w[0]) ? 2 : 0; r.push([x, ini + x.peso]); if (r.length > 400) break; } }
+  const we = w.filter(p => !['y', 'esq', 'esquina', 'con'].includes(p)), fr = w.join(' '); let nl = 0;
+  for (const x of cercaLug) { const u = x.esq ? we : w; if (!u.length || (x.esq && u.length < 2) || !u.every(p => x.k.includes(p))) continue; const m = norm(x.n); r.push([x, x.peso + (x.esq && we.length < w.length ? 6 : 0) + (m.startsWith(fr) ? 3 : m.includes(fr) ? 1.5 : 0)]); if (++nl > 1500) break; }
   const cb = centroBusqueda(); r.forEach(x => { if (x[0].lat != null && dist(cb, [x[0].lat, x[0].lng]) < 60000) x[1] += 1.5; });
   return r.sort((a, b) => b[1] - a[1] || a[0].n.length - b[0].n.length).slice(0, 8).map(a => a[0]);
 }
@@ -139,7 +201,8 @@ function pintarSug(lista) {
 function alEscribir(inp) {
   campoActivo = inp; const q = inp.value.trim();
   if (q.length < 2) { pintarSug([]); return; }
-  const loc = buscarLocal(q); pintarSug(loc);
+  let loc = buscarLocal(q); pintarSug(loc);
+  cargarCerca().then(si => { if (si && inp.value.trim() === q) { loc = buscarLocal(q); pintarSug(loc); } }).catch(() => { });
   clearTimeout(tPhoton); tPhoton = setTimeout(async () => { try { const f = await buscarPhoton(q); if (inp.value.trim() !== q) return; pintarSug([...loc, ...f].slice(0, 12)); } catch (e) { } }, 350);
 }
 function elegir(x) {
@@ -167,7 +230,9 @@ document.addEventListener('click', e => { if (!e.target.closest('.buscador')) pi
 function ciudadCerca(p) { const c = S.bo.ciudades.map(c => [c, dist([c.lat, c.lng], [p.lat, p.lng])]).filter(x => x[1] < x[0].radioKm * 1000).sort((a, b) => a[1] - b[1])[0]; if (c && c[0].id !== S.ciudad) ponerCiudad(c[0].id, false); }
 function ponerOrigen(p, mover = true) { ciudadCerca(p); S.origen = p; $('#origen').value = p.nombre; if (S.mkO) S.mkO.remove(); S.mkO = marcador('#009A4E', [p.lat, p.lng], `<b>Partida</b><br>${esc(p.nombre)}`); if (mover && !S.destino) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.destino) comoLlegar(); }
 function ponerDestino(p, mover = true) { ciudadCerca(p); S.destino = p; $('#destino').value = p.nombre; if (S.mkD) S.mkD.remove(); S.mkD = marcador('#C8102E', [p.lat, p.lng], `<b>Destino</b><br>${esc(p.nombre)}`); if (mover && !S.origen) map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); if (S.origen) comoLlegar(); }
-map.on('click', e => { if (e.originalEvent.target.closest('.maplibregl-marker')) return; ponerDestino({ nombre: `Punto en el mapa (${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)})`, lat: e.lngLat.lat, lng: e.lngLat.lng }, false); });
+map.on('click', e => { if (e.originalEvent.target.closest('.maplibregl-marker')) return;
+  const h = map.getLayer('lugares') ? map.queryRenderedFeatures(e.point, { layers: ['lugares'] })[0] : null; if (h) return fichaLugar(CUADROS.get(h.properties.f)[h.properties.i]);
+  ponerDestino({ nombre: `Punto en el mapa (${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)})`, lat: e.lngLat.lat, lng: e.lngLat.lng }, false); });
 map.on('contextmenu', e => ponerOrigen({ nombre: `Punto en el mapa (${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)})`, lat: e.lngLat.lat, lng: e.lngLat.lng }, false));
 $('#miUbic').onclick = () => {
   if (!navigator.geolocation) return aviso('Tu navegador no permite usar la ubicación.');
@@ -237,7 +302,7 @@ async function rutaValhalla1(costing, a, b) {
   return { coords, t: j.trip.summary.time, m: j.trip.summary.length * 1000, pasos: leg.maneuvers.map(m => ({ t: m.instruction, m: m.length * 1000, p: coords[m.begin_shape_index] })) };
 }
 function cercanos(linea, p, maxM) {
-  const P = pts(linea); let best = [Infinity, -1];
+  const P = fino(linea); let best = [Infinity, -1];
   for (let i = 0; i < P.length; i++) { const d = dist(P[i], p); if (d < best[0]) best = [d, i]; }
   return best[0] <= maxM ? best : null;
 }
@@ -257,7 +322,7 @@ function costoTotal(tramos) {
 /* Paradas con nombre entre dos puntos de la línea (teleférico, tren, PumaKatari…). */
 function paradasEntre(l, ia, ib) {
   if (!l.paradas?.length) return [];
-  const P = pts(l), idx = l.paradas.map(p => { let b = [Infinity, 0]; for (let i = 0; i < P.length; i++) { const d = dist(P[i], [p[1], p[2]]); if (d < b[0]) b = [d, i]; } return [b[1], p]; });
+  const P = fino(l), idx = l.paradas.map(p => { let b = [Infinity, 0]; for (let i = 0; i < P.length; i++) { const d = dist(P[i], [p[1], p[2]]); if (d < b[0]) b = [d, i]; } return [b[1], p]; });
   return idx.filter(x => x[0] >= ia - 2 && x[0] <= ib + 2).map(x => x[1]);
 }
 async function planPublico() {
@@ -270,15 +335,14 @@ async function planPublico() {
   for (const l of lineas) { const a = cercanos(l, o, 650); if (a) A.push({ l, a }); const b = cercanos(l, d, 650); if (b) B.push({ l, b }); }
   const ops = [];
   // directas
-  for (const x of A) { const y = B.find(z => z.l === x.l); if (!y || y.b[1] <= x.a[1]) continue; const P = pts(x.l), v = largo(P, x.a[1], y.b[1]); if (v > directo * 3.2 + 1500) continue;
+  for (const x of A) { const y = B.find(z => z.l === x.l); if (!y || y.b[1] <= x.a[1]) continue; const P = fino(x.l), v = largo(P, x.a[1], y.b[1]); if (v > directo * 3.2 + 1500) continue;
     const tramos = [{ l: x.l, i: x.a[1], j: y.b[1], v }];
     ops.push({ tramos, pieIni: x.a[0], pieFin: y.b[0], pieT: 0, t: v / (VEL[x.l.tipo] || 5.2) + (x.a[0] + y.b[0]) / 1.25 + (ESPERA[x.l.tipo] || 300) }); }
   // con un trasbordo
   const Ac = A.sort((p, q) => p.a[0] - q.a[0]).slice(0, 40), Bc = B.sort((p, q) => p.b[0] - q.b[0]).slice(0, 40);
-  for (const x of Ac) { const P = pts(x.l);
-    for (const y of Bc) { if (y.l === x.l || (y.l.codigo === x.l.codigo && y.l.tipo === x.l.tipo)) continue; const Q = pts(y.l);
-      let best = [Infinity, 0, 0];
-      for (let i = x.a[1] + 1; i < P.length; i += 2) for (let j = 0; j < y.b[1]; j += 2) { const dd = dist(P[i], Q[j]); if (dd < best[0]) best = [dd, i, j]; }
+  for (const x of Ac) { const P = fino(x.l);
+    for (const y of Bc) { if (y.l === x.l || (y.l.codigo === x.l.codigo && y.l.tipo === x.l.tipo)) continue; const Q = fino(y.l);
+      const best = cruce(P, x.a[1], Q, y.b[1]);
       if (best[0] > 400) continue;
       const v1 = largo(P, x.a[1], best[1]), v2 = largo(Q, best[2], y.b[1]); if (v1 + v2 > directo * 3 + 2500) continue;
       const tramos = [{ l: x.l, i: x.a[1], j: best[1], v: v1 }, { l: y.l, i: best[2], j: y.b[1], v: v2 }];
@@ -300,7 +364,7 @@ async function planPublico() {
   const dibujar = op => {
     elegida = op; const feats = [], walk = [], todo = [o, d];
     let prevFin = o;
-    op.tramos.forEach((t, k) => { const P = pts(t.l), tramo = P.slice(t.i, t.j + 1); feats.push(lineaGeo(tramo, { color: t.l.color })); walk.push(lineaGeo([prevFin, tramo[0]])); prevFin = tramo[tramo.length - 1]; todo.push(...tramo); });
+    op.tramos.forEach((t, k) => { const P = fino(t.l), tramo = P.slice(t.i, t.j + 1); feats.push(lineaGeo(tramo, { color: t.l.color })); walk.push(lineaGeo([prevFin, tramo[0]])); prevFin = tramo[tramo.length - 1]; todo.push(...tramo); });
     walk.push(lineaGeo([prevFin, d]));
     enMapa(() => { map.getSource('lineas').setData(vacio); map.getSource('ruta').setData(fc(feats)); map.getSource('caminar').setData(fc(walk)); });
     encuadrar(todo); $$('#resultado .linea').forEach(e => e.style.borderColor = +e.dataset.i === top.indexOf(op) ? op.tramos[0].l.color : '');
@@ -311,7 +375,7 @@ async function planPublico() {
 function pasosPublico(op, o, d) {
   const pasos = [], coords = [o];
   op.tramos.forEach((t, k) => {
-    const P = pts(t.l), sube = P[t.i], baja = P[t.j], nombre = `${tipoNombre(t.l.tipo)} ${t.l.codigo} (${t.l.nombre})`;
+    const P = fino(t.l), sube = P[t.i], baja = P[t.j], nombre = `${tipoNombre(t.l.tipo)} ${t.l.codigo} (${t.l.nombre})`;
     const est = paradasEntre(t.l, t.i, t.j);
     const subeN = est.length ? `la estación ${est[0][0]}` : 'la parada más cercana';
     pasos.push({ t: k === 0 ? `Camina hasta ${subeN} y espera el ${nombre}.` : `Trasbordo: camina hasta ${subeN} y sube al ${nombre}.`, p: sube, ico: '🚶' });
@@ -475,17 +539,21 @@ async function pagTerminales() {
 }
 
 async function pagLugares() {
-  const h = $('#lugaresHoja'); const c = await cargarCiudad(S.ciudad); const ci = ciudadInfo(S.ciudad); const L = c.lugares || [];
-  const cats = [...new Set(L.map(x => x[1]))].sort();
-  h.innerHTML = `<h1>Lugares</h1><p class="sub">${L.length.toLocaleString('es')} lugares de ${esc(ci.nombre)}: sitios turísticos, colegios, salud, mercados y más.</p>
-    <div class="barraFiltro"><select id="pCiudad"></select><input class="filtro" id="pFiltro" type="search" placeholder="Busca un lugar…"><select id="pCat"><option value="">Todas las categorías</option>${cats.map(k => `<option value="${k}">${CAT[k] || '📍'} ${esc(k.charAt(0) + k.slice(1).toLowerCase())}</option>`).join('')}</select></div>
+  const h = $('#lugaresHoja'); const c = await cargarCiudad(S.ciudad); const ci = ciudadInfo(S.ciudad); void c;
+  h.innerHTML = '<h1>Lugares</h1><p class="sub">Cargando los lugares…</p>';
+  const T = await indiceLug(), g = ci.radioKm / 111, gl = g / Math.cos(ci.lat * Math.PI / 180), F0 = await cuadros('lug', ci.lat - g, ci.lng - gl, ci.lat + g, ci.lng + gl);
+  if (ci.id !== S.ciudad) return;
+  const L = F0.flatMap(f => CUADROS.get(f)).filter(l => dist([ci.lat, ci.lng], [l[3] / 1e5, l[4] / 1e5]) < ci.radioKm * 1000).sort((a, b) => (a[5] || 0) - (b[5] || 0)).map(l => ({ l, d: detalleLug(l, T), k: norm(l[0] + ' ' + (T.tipos[l[2]] || '') + ' ' + (l[6] || '')) }));
+  const cats = [...new Set(L.map(x => x.l[1]))].sort((a, b) => CL[a][0].localeCompare(CL[b][0], 'es'));
+  h.innerHTML = `<h1>Lugares</h1><p class="sub">${L.length.toLocaleString('es')} lugares de ${esc(ci.nombre)} y sus alrededores: sitios turísticos, colegios, salud, mercados, negocios y más. En toda Bolivia hay ${T.total.toLocaleString('es')}: acerca el mapa para verlos.</p>
+    <div class="barraFiltro"><select id="pCiudad"></select><input class="filtro" id="pFiltro" type="search" placeholder="Busca un lugar…"><select id="pCat"><option value="">Todas las categorías</option>${cats.map(k => `<option value="${k}">${CL[k][1]} ${CL[k][0]}</option>`).join('')}</select></div>
     <table class="tabla"><thead><tr><th>Lugar</th><th>Categoría</th><th>Detalle</th><th></th></tr></thead><tbody id="pLista"></tbody></table><p class="tenue" id="pMas"></p>`;
   selectorCiudad($('#pCiudad'), S.ciudad, async id => { await ponerCiudad(id, false); pagLugares(); });
   const pintar = () => { const q = norm($('#pFiltro').value), k = $('#pCat').value;
-    const F = L.filter(x => (!k || x[1] === k) && (!q || norm(x[0] + ' ' + (x[4] || '')).includes(q))); const V = F.slice(0, 300);
-    $('#pLista').innerHTML = V.map(x => `<tr><td><b>${esc(x[0])}</b></td><td>${CAT[x[1]] || '📍'} ${esc(x[1].charAt(0) + x[1].slice(1).toLowerCase())}</td><td>${esc(x[4] || '')}</td><td><button class="btnMapa" data-i="${L.indexOf(x)}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="4">No hay resultados.</td></tr>';
+    const F = L.filter(x => (!k || x.l[1] === +k) && (!q || x.k.includes(q))); const V = F.slice(0, 300);
+    $('#pLista').innerHTML = V.map((x, i) => `<tr><td><b>${esc(x.l[0])}</b></td><td>${CL[x.l[1]][1]} ${CL[x.l[1]][0]}</td><td>${esc(x.d)}</td><td><button class="btnMapa" data-i="${i}">Ver en el mapa</button></td></tr>`).join('') || '<tr><td colspan="4">No hay resultados.</td></tr>';
     $('#pMas').textContent = F.length > 300 ? `Se muestran 300 de ${F.length.toLocaleString('es')}. Escribe en el buscador para encontrar el que buscas.` : '';
-    $$('#pLista .btnMapa').forEach(b => b.onclick = () => { const x = L[+b.dataset.i]; verEnMapa([x[2], x[3]], x[0], x[4]); }); };
+    $$('#pLista .btnMapa').forEach(b => b.onclick = () => { const x = V[+b.dataset.i]; verEnMapa([x.l[3] / 1e5, x.l[4] / 1e5], x.l[0], x.d); }); };
   $('#pFiltro').oninput = pintar; $('#pCat').onchange = pintar; pintar();
 }
 
@@ -724,13 +792,12 @@ function pagAyuda() {
     <p class="tenue">Los teléfonos fijos pueden cambiar: si no contestan, llama al 110 o al 160.</p>`;
 }
 function pagInfo() {
-  const F = [['OpenStreetMap', 'Mapas, calles, lugares y recorridos de transporte (licencia ODbL)', 'https://www.openstreetmap.org/copyright'], ['Gobierno Autónomo Municipal de Santa Cruz de la Sierra (Guía Urbana)', 'Recorridos de micros y mapa municipal', 'https://guiaurbana.gmsantacruz.gob.bo/guiaurbana/'], ['Mi Teleférico · datos abiertos (datosbolivia/gtfs)', 'Líneas, estaciones y horarios de Mi Teleférico (licencia CC BY 4.0)', 'https://github.com/datosbolivia/gtfs'], ['Mi Teleférico', 'Tarifas y horarios oficiales', 'https://www.miteleferico.bo'], ['Instituto Nacional de Estadística (INE)', 'Municipios, naciones y pueblos indígenas', 'https://www.ine.gob.bo'], ['Wikimedia Commons', 'Imágenes de la Historia Cultural: cada una muestra su autor y su licencia', 'https://commons.wikimedia.org'], ['OpenFreeMap', 'Mapa base de la web', 'https://openfreemap.org'], ['Photon (komoot)', 'Búsqueda de direcciones', 'https://photon.komoot.io'], ['Valhalla · FOSSGIS', 'Cálculo de rutas en auto, taxi, moto, bicicleta y a pie', 'https://valhalla1.openstreetmap.de'], ['OSRM · FOSSGIS', 'Cálculo de rutas de respaldo', 'https://routing.openstreetmap.de']];
+  const F = [['OpenStreetMap', 'Mapas, calles, lugares y recorridos de transporte (licencia ODbL)', 'https://www.openstreetmap.org/copyright'], ['Gobierno Autónomo Municipal de Santa Cruz de la Sierra (Guía Urbana)', 'Lugares municipales y algunos recorridos de micros', 'https://guiaurbana.gmsantacruz.gob.bo/guiaurbana/'], ['Overture Maps Foundation', 'Negocios y lugares de toda Bolivia (licencia CDLA Permissive 2.0)', 'https://docs.overturemaps.org/attribution/'], ['Mi Teleférico · datos abiertos (datosbolivia/gtfs)', 'Líneas, estaciones y horarios de Mi Teleférico (licencia CC BY 4.0)', 'https://github.com/datosbolivia/gtfs'], ['Mi Teleférico', 'Tarifas y horarios oficiales', 'https://www.miteleferico.bo'], ['Instituto Nacional de Estadística (INE)', 'Municipios, naciones y pueblos indígenas', 'https://www.ine.gob.bo'], ['Wikimedia Commons', 'Imágenes de la Historia Cultural: cada una muestra su autor y su licencia', 'https://commons.wikimedia.org'], ['OpenFreeMap', 'Mapa base de la web', 'https://openfreemap.org'], ['Photon (komoot)', 'Búsqueda de direcciones', 'https://photon.komoot.io'], ['Valhalla · FOSSGIS', 'Cálculo de rutas en auto, taxi, moto, bicicleta y a pie', 'https://valhalla1.openstreetmap.de'], ['OSRM · FOSSGIS', 'Cálculo de rutas de respaldo', 'https://routing.openstreetmap.de']];
   $('#infoHoja').innerHTML = `<h1>Información</h1><p class="sub">Viva Bolivia: Rutas GPS · versión web</p>
     <div class="bloque" style="border-left:6px solid var(--rojo)"><b>Aviso importante: sitio independiente · No es del gobierno.</b><br>Viva Bolivia: Rutas GPS es una aplicación independiente y gratuita. No representa ni está afiliada a ningún gobierno ni entidad pública (Alcaldía, Gobernación, Policía u otras), y no ofrece trámites ni servicios del Estado. La información pública que muestra es solo de referencia y se toma de las fuentes indicadas; consulta siempre la fuente original.</div>
     <div class="bloque"><h2 style="margin-top:0">¿Qué puedes hacer aquí?</h2><ul><li>Buscar ciudades, pueblos, terminales y lugares de toda Bolivia.</li><li>Ver cómo llegar en transporte público (micro, minibús, trufi, bus, teleférico y tren), taxi, auto, moto, mototaxi, bicicleta, a pie o entre ciudades, y seguir la ruta paso a paso.</li><li>Ver las líneas de micros, minibuses, trufis y teleférico y tren de Santa Cruz, La Paz y El Alto, Cochabamba, Oruro, Sucre, Tarija y Potosí.</li><li>Conocer los pasajes de referencia y las terminales del país.</li><li>Recorrer la Historia Cultural de los 9 departamentos.</li></ul>
     <p>En el celular, la app tiene todavía más: navegación paso a paso, mapas sin internet, el clima y 7 idiomas. <a href="https://play.google.com/store/apps/details?id=bo.santacruz.rutas" target="_blank" rel="noopener">Descárgala gratis en Google Play</a>.</p></div>
-    <div class="bloque"><h2 style="margin-top:0">Fuentes</h2><ul class="fuentes">${F.map(f => `<li><b>${esc(f[0])}</b> — ${esc(f[1])}. <a href="${f[2]}" target="_blank" rel="noopener">${esc(f[2].replace('https://', ''))}</a></li>`).join('')}</ul></div>
-    <div class="bloque"><p style="margin:0">Hecho con cariño por <b>Luis &amp; María Amaya</b>, misioneros a tiempo integral sirviendo en Bolivia y las naciones.</p></div>`;
+    <div class="bloque"><h2 style="margin-top:0">Fuentes</h2><ul class="fuentes">${F.map(f => `<li><b>${esc(f[0])}</b> — ${esc(f[1])}. <a href="${f[2]}" target="_blank" rel="noopener">${esc(f[2].replace('https://', ''))}</a></li>`).join('')}</ul></div>`;
 }
 
 /* ------------------------------------------------------------------ celular */

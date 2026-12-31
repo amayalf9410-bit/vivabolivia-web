@@ -15,7 +15,8 @@ App en Google Play: https://play.google.com/store/apps/details?id=bo.santacruz.r
 
 ## Fuentes y licencias
 - Datos de mapas y recorridos: © colaboradores de OpenStreetMap (ODbL 1.0).
-- Recorridos de micros de Santa Cruz: Guía Urbana del GAM de Santa Cruz de la Sierra.
+- Negocios y lugares: Overture Maps Foundation (CDLA Permissive 2.0) y OpenStreetMap.
+- Lugares municipales y algunos recorridos de Santa Cruz: Guía Urbana del GAM de Santa Cruz de la Sierra.
 - Mi Teleférico: datosbolivia/gtfs (CC BY 4.0).
 - Imágenes de Historia Cultural: cada imagen indica su autor y su licencia (dominio público, CC0 o CC BY-SA, adaptadas).
 - Mapa base: OpenFreeMap. Búsqueda: Photon (komoot). Rutas: Valhalla (FOSSGIS).
