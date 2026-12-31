@@ -22,6 +22,27 @@ const CAT = { TURISMO: '🏛️', EDUCACION: '🎓', SALUD: '🏥', HOSPITAL: '�
 
 const S = { bo: null, ciudad: null, ciudades: {}, pueblos: [], indice: [], origen: null, destino: null, modo: 'publico', mkO: null, mkD: null, historia: null, museoSC: null, jerga: null, mapaListo: false, colaMapa: [] };
 
+/* ------------------------------------------------------------------ colores
+   Igual que en la app (domain/Tablero.kt): el color es el que dice el tablero. Teleférico y tren conservan su tono. */
+const COLORES = [['roj', '#C62828'], ['azul', '#1565C0'], ['celeste', '#0288D1'], ['verde', '#2E7D32'], ['lechuga', '#558B2F'], ['amarill', '#F9A825'], ['naranja', '#EF6C00'], ['blanc', '#90A4AE'], ['platead', '#78909C'], ['plom', '#78909C'], ['gris', '#78909C'], ['negr', '#212121'], ['morad', '#7B1FA2'], ['lila', '#9575CD'], ['violeta', '#7B1FA2'], ['rosad', '#D81B60'], ['fucsia', '#C2185B'], ['guind', '#880E4F'], ['cafe', '#6D4C41'], ['marron', '#6D4C41'], ['turquesa', '#00838F'], ['dorad', '#B8860B']];
+const SIN_COLOR = ['#6A1B9A', '#6D4C41', '#00796B', '#AD1457'];
+const colorTablero = l => { if (l.tipo === 'TELEFERICO' || l.tipo === 'TREN') return l.color; for (const p of norm(l.codigo).split(/[^a-z]+/)) { const c = COLORES.find(([r]) => p.startsWith(r) && p.length <= r.length + 2); if (c) return c[1]; } return null; };
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const tinta = h => { const [r, g, b] = rgb(h); return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#1B1B1B' : '#fff'; }; // sobre amarillo, letra oscura
+/** Un color por tramo: el del tablero; si no tiene, uno distinto a los demás del viaje. Dos seguidos iguales: el segundo más oscuro. */
+function coloresViaje(ls) {
+  const propio = ls.map(colorTablero), usados = propio.filter(Boolean), r = [];
+  const lejos = (a, b) => { const x = rgb(a), y = rgb(b); return x.reduce((s, v, i) => s + Math.abs(v - y[i]), 0) >= 90; };
+  propio.forEach((p, i) => { let x = p; if (!x) { x = SIN_COLOR.find(s => usados.every(u => lejos(u, s))) || SIN_COLOR[i % 4]; usados.push(x); }
+    r.push(r[i - 1] === x ? '#' + rgb(x).map(v => Math.trunc(v * .6).toString(16).padStart(2, '0')).join('') : x); });
+  return r;
+}
+/** Nombres del mapa en español (el estilo original los pone en inglés). */
+function nombresEsp(m) {
+  const capas = ['place', 'poi', 'transportation_name', 'water_name', 'waterway', 'aerodrome_label'];
+  m.getStyle().layers.forEach(l => { if (l.type === 'symbol' && capas.includes(l['source-layer']) && !/shield|arrow/.test(l.id)) m.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:es'], ['get', 'name']]); });
+}
+
 /* ------------------------------------------------------------------ mapa */
 const LOCALE = { 'NavigationControl.ZoomIn': 'Acercar', 'NavigationControl.ZoomOut': 'Alejar', 'NavigationControl.ResetBearing': 'Orientar al norte', 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Popup.Close': 'Cerrar', 'Map.Title': 'Mapa', 'ScaleControl.Meters': 'm', 'ScaleControl.Kilometers': 'km', 'CooperativeGesturesHandler.WindowsHelpText': 'Usa Ctrl + la rueda del ratón para acercar o alejar el mapa', 'CooperativeGesturesHandler.MacHelpText': 'Usa ⌘ + la rueda para acercar o alejar el mapa', 'CooperativeGesturesHandler.MobileHelpText': 'Usa dos dedos para mover el mapa' };
 const map = new maplibregl.Map({ locale: LOCALE, container: 'mapa', style: 'https://tiles.openfreemap.org/styles/liberty', center: [-64.6, -16.6], zoom: 5.2, attributionControl: false });
@@ -30,6 +51,7 @@ map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> · <a href="https://openfreemap.org" target="_blank">OpenFreeMap</a>' }));
 const vacio = { type: 'FeatureCollection', features: [] };
 map.on('load', () => {
+  nombresEsp(map);
   map.addSource('lineas', { type: 'geojson', data: vacio });
   map.addSource('ruta', { type: 'geojson', data: vacio });
   map.addSource('caminar', { type: 'geojson', data: vacio });
@@ -78,7 +100,7 @@ window.addEventListener('hashchange', ruta);
 
 /* ------------------------------------------------------------------ datos */
 async function cargarCiudad(id) {
-  if (!S.ciudades[id]) { const pr = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; l.ciudad = id; }); pr.listo = d; return d; }); S.ciudades[id] = pr; }
+  if (!S.ciudades[id]) { const pr = getJSON(`data/ciudad_${id}.json`).then(d => { d.lineas.forEach(l => { l.pts = null; l.ciudad = id; l.color = colorTablero(l) || l.color; }); pr.listo = d; return d; }); S.ciudades[id] = pr; }
   return S.ciudades[id];
 }
 const pts = l => l.pts || (l.pts = decode(l.trazo));
@@ -354,9 +376,10 @@ async function planPublico() {
   ops.sort((p, q) => p.t - q.t);
   const vistas = new Set(), top = [];
   for (const op of ops) { const k = op.tramos.map(t => t.l.tipo + t.l.codigo).join('>'); if (vistas.has(k)) continue; vistas.add(k); top.push(op); if (top.length === 7) break; }
+  top.forEach(op => { const cs = coloresViaje(op.tramos.map(t => t.l)); op.tramos.forEach((t, k) => t.color = cs[k]); });
   res.innerHTML = `<h3 style="margin:4px 0 10px">Cómo ir en transporte público</h3>` + top.map((op, i) => {
     const c = costoTotal(op.tramos);
-    return `<div class="tarjeta linea" data-i="${i}" style="display:block"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${op.tramos.map(t => `<span class="chip" style="background:${t.l.color}" title="${esc(tipoNombre(t.l.tipo))}">${TIPOS[t.l.tipo]?.[1] || ''} ${esc(t.l.codigo)}</span>`).join('<span class="tenue">→</span>')}</div>
+    return `<div class="tarjeta linea" data-i="${i}" style="display:block"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${op.tramos.map(t => `<span class="chip" style="background:${t.color};color:${tinta(t.color)}" title="${esc(tipoNombre(t.l.tipo))}">${TIPOS[t.l.tipo]?.[1] || ''} ${esc(t.l.codigo)}</span>`).join('<span class="tenue">→</span>')}</div>
       <div class="t" style="margin-top:6px">${op.tramos.map(t => `<b>${esc(tipoNombre(t.l.tipo))} ${esc(t.l.codigo)} · ${esc(t.l.nombre)}</b>`).join('')}<small>Caminas ${km(op.pieIni + op.pieFin + op.pieT)} en total${op.tramos.length > 1 ? ' · 1 trasbordo' : ' · sin trasbordo'}</small></div>
       <div class="resumen" style="margin:8px 0 0"><b style="font-size:20px">~${min(op.t)}</b>${c ? `<span class="tenue">Pasaje de referencia: ${c[0] === c[1] ? bs(c[0]) : bs(c[0]) + ' a ' + bs(c[1])}</span>` : ''}</div></div>`;
   }).join('') + `<button class="boton" id="btnSeguir">▶ Seguir la ruta elegida</button><p class="tenue">Los recorridos y pasajes son de referencia y pueden cambiar. Confirma con el chofer antes de subir.</p>`;
@@ -364,10 +387,10 @@ async function planPublico() {
   const dibujar = op => {
     elegida = op; const feats = [], walk = [], todo = [o, d];
     let prevFin = o;
-    op.tramos.forEach((t, k) => { const P = fino(t.l), tramo = P.slice(t.i, t.j + 1); feats.push(lineaGeo(tramo, { color: t.l.color })); walk.push(lineaGeo([prevFin, tramo[0]])); prevFin = tramo[tramo.length - 1]; todo.push(...tramo); });
+    op.tramos.forEach((t, k) => { const P = fino(t.l), tramo = P.slice(t.i, t.j + 1); feats.push(lineaGeo(tramo, { color: t.color })); walk.push(lineaGeo([prevFin, tramo[0]])); prevFin = tramo[tramo.length - 1]; todo.push(...tramo); });
     walk.push(lineaGeo([prevFin, d]));
     enMapa(() => { map.getSource('lineas').setData(vacio); map.getSource('ruta').setData(fc(feats)); map.getSource('caminar').setData(fc(walk)); });
-    encuadrar(todo); $$('#resultado .linea').forEach(e => e.style.borderColor = +e.dataset.i === top.indexOf(op) ? op.tramos[0].l.color : '');
+    encuadrar(todo); $$('#resultado .linea').forEach(e => e.style.borderColor = +e.dataset.i === top.indexOf(op) ? op.tramos[0].color : '');
   };
   $$('#resultado .linea').forEach(e => e.onclick = () => dibujar(top[+e.dataset.i])); dibujar(top[0]);
   $('#btnSeguir').onclick = () => seguir(pasosPublico(elegida, o, d));
@@ -379,8 +402,8 @@ function pasosPublico(op, o, d) {
     const est = paradasEntre(t.l, t.i, t.j);
     const subeN = est.length ? `la estación ${est[0][0]}` : 'la parada más cercana';
     pasos.push({ t: k === 0 ? `Camina hasta ${subeN} y espera el ${nombre}.` : `Trasbordo: camina hasta ${subeN} y sube al ${nombre}.`, p: sube, ico: '🚶' });
-    pasos.push({ t: `Sube al ${nombre}.${t.l.info ? ' ' + t.l.info : ''}`, p: sube, ico: TIPOS[t.l.tipo]?.[1] || '🚌', color: t.l.color });
-    est.slice(1, -1).forEach(s => pasos.push({ t: `Pasas por la estación ${s[0]}.`, p: [s[1], s[2]], ico: '•', color: t.l.color }));
+    pasos.push({ t: `Sube al ${nombre}.${t.l.info ? ' ' + t.l.info : ''}`, p: sube, ico: TIPOS[t.l.tipo]?.[1] || '🚌', color: t.color });
+    est.slice(1, -1).forEach(s => pasos.push({ t: `Pasas por la estación ${s[0]}.`, p: [s[1], s[2]], ico: '•', color: t.color }));
     pasos.push({ t: `Bájate ${est.length > 1 ? 'en la estación ' + est[est.length - 1][0] : 'aquí'}.`, p: baja, ico: '🔔', bajar: true });
     coords.push(...P.slice(t.i, t.j + 1));
   });
@@ -449,9 +472,9 @@ function verLinea(l) {
   irA('mapa'); setTimeout(() => { map.resize(); const P = pts(l); enMapa(() => { map.getSource('ruta').setData(vacio); map.getSource('caminar').setData(vacio); map.getSource('lineas').setData(fc([lineaGeo(P, { color: l.color })])); }); encuadrar(P);
     const pj = pasajeDe(l), cn = ciudadInfo(l.ciudad)?.nombre || '';
     const est = l.paradas || [];
-    $('#resultado').innerHTML = `<div class="tarjeta"><div style="display:flex;gap:12px;align-items:center"><span class="chip" style="background:${l.color}">${TIPOS[l.tipo]?.[1] || ''} ${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)} · ${esc(cn)}</b><small>${esc(l.nombre)}</small></div></div>
+    $('#resultado').innerHTML = `<div class="tarjeta"><div style="display:flex;gap:12px;align-items:center"><span class="chip" style="background:${l.color};color:${tinta(l.color)}">${TIPOS[l.tipo]?.[1] || ''} ${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)} · ${esc(cn)}</b><small>${esc(l.nombre)}</small></div></div>
     ${l.opera ? `<p class="tenue">Opera: ${esc(l.opera)}</p>` : ''}${l.info ? `<p style="font-size:14px">${esc(l.info)}</p>` : ''}
-    ${est.length ? `<p style="font-size:13px;margin-bottom:4px"><b>Estaciones (${est.length}):</b></p><ol class="pasos" style="max-height:220px">${est.map((p, k) => `<li class="est" data-k="${k}" style="cursor:pointer"><span class="chip" style="background:${l.color};min-width:26px;height:22px">${k + 1}</span> ${esc(p[0])}</li>`).join('')}</ol>` : ''}
+    ${est.length ? `<p style="font-size:13px;margin-bottom:4px"><b>Estaciones (${est.length}):</b></p><ol class="pasos" style="max-height:220px">${est.map((p, k) => `<li class="est" data-k="${k}" style="cursor:pointer"><span class="chip" style="background:${l.color};color:${tinta(l.color)};min-width:26px;height:22px">${k + 1}</span> ${esc(p[0])}</li>`).join('')}</ol>` : ''}
     <p class="tenue">Recorrido aproximado: ${km(largo(P, 0, P.length - 1))}${pj ? ` · Pasaje de referencia: ${pj[0] === pj[1] ? bs(pj[0]) : bs(pj[0]) + ' a ' + bs(pj[1])}` : ''}${l.tipo === 'TELEFERICO' ? ' · Trasbordo entre líneas de teleférico: Bs 2' : ''}</p>
     <button class="boton" id="btnSeguirLinea">▶ Seguir el recorrido</button> <button class="boton sec" onclick="location.hash='#/lineas'" style="margin-top:8px;width:100%">Ver todas las líneas</button></div>`;
     $$('#resultado .est').forEach(li => li.onclick = () => { const p = est[+li.dataset.k]; map.flyTo({ center: [p[2], p[1]], zoom: 16 }); });
@@ -496,8 +519,8 @@ function tarjetasLineas(L) {
     else out.push({ l, sentidos: null });
   }
   return out.map(({ l, sentidos }) => sentidos
-    ? `<div class="linea tarjeta" data-id="${esc(sentidos[0].id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)}</b><small>${sentidos.sort((a, b) => a.nombre === 'Ida' ? -1 : 1).map(s => `<a href="#" data-id="${esc(s.id)}">${esc(s.nombre)}</a>`).join(' · ')}</small></div></div>`
-    : `<div class="linea tarjeta" data-id="${esc(l.id)}" style="margin:0"><span class="chip" style="background:${l.color}">${esc(l.codigo)}</span><div class="t"><b>${esc(l.nombre)}</b><small>${esc(l.opera || tipoNombre(l.tipo))}${l.paradas?.length ? ` · ${l.paradas.length} estaciones` : ''}</small></div></div>`).join('');
+    ? `<div class="linea tarjeta" data-id="${esc(sentidos[0].id)}" style="margin:0"><span class="chip" style="background:${l.color};color:${tinta(l.color)}">${esc(l.codigo)}</span><div class="t"><b>${esc(tipoNombre(l.tipo))} ${esc(l.codigo)}</b><small>${sentidos.sort((a, b) => a.nombre === 'Ida' ? -1 : 1).map(s => `<a href="#" data-id="${esc(s.id)}">${esc(s.nombre)}</a>`).join(' · ')}</small></div></div>`
+    : `<div class="linea tarjeta" data-id="${esc(l.id)}" style="margin:0"><span class="chip" style="background:${l.color};color:${tinta(l.color)}">${esc(l.codigo)}</span><div class="t"><b>${esc(l.nombre)}</b><small>${esc(l.opera || tipoNombre(l.tipo))}${l.paradas?.length ? ` · ${l.paradas.length} estaciones` : ''}</small></div></div>`).join('');
 }
 const FORMAS = [
   ['MICRO', '🚌', 'Micro', 'Bus urbano mediano con número y color de línea. Es el transporte más usado en Santa Cruz, Cochabamba, Tarija, Trinidad y otras ciudades.'],
@@ -647,6 +670,7 @@ async function pagDeptos(id) {
   miniMapa = new maplibregl.Map({ locale: LOCALE, container: 'miniMapa', style: 'https://tiles.openfreemap.org/styles/liberty', bounds: (() => { const b = new maplibregl.LngLatBounds(); M.forEach(m => b.extend([m[4], m[3]])); return b; })(), fitBoundsOptions: { padding: 40 }, attributionControl: false, cooperativeGestures: true });
   miniMapa.addControl(new maplibregl.NavigationControl(), 'top-right'); miniMapa.addControl(new maplibregl.AttributionControl({ compact: true }));
   miniMapa.on('load', () => {
+    nombresEsp(miniMapa);
     miniMapa.addSource('m', { type: 'geojson', data: fc(M.map(m => ({ type: 'Feature', properties: { n: m[1], l: m[5], c: comPorMuni[m[0]] || 0, e: (etnPorMuni[m[0]] || []).join(', ') }, geometry: { type: 'Point', coordinates: [m[4], m[3]] } }))) });
     miniMapa.addLayer({ id: 'm', type: 'circle', source: 'm', paint: { 'circle-color': d.col, 'circle-opacity': .75, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2, 'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'l']], 0, 5, 20, 12, 80, 28] } });
     miniMapa.addLayer({ id: 'mt', type: 'symbol', source: 'm', layout: { 'text-field': ['get', 'n'], 'text-size': 11, 'text-offset': [0, 1.4], 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': '#111', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
